@@ -1114,18 +1114,18 @@ function drawTerrain(vr){
 }
 
 /* ---------- flow fields (Dijkstra over the grid) ---------- */
-function dijkstra(goals){
+function dijkstra(goals,B=blk){
   const D=new Float32Array(NC).fill(1e9),nb=new Int8Array(NC).fill(-2),done=new Uint8Array(NC);let n=0;
   const push=(k,v)=>{let i=n++;while(i>0){const p=(i-1)>>1;if(HK[p]<=k)break;HK[i]=HK[p];HV[i]=HV[p];i=p;}HK[i]=k;HV[i]=v;};
   const pop=()=>{const v=HV[0],lk=HK[--n],lv=HV[n];let i=0;for(;;){let l=2*i+1;if(l>=n)break;if(l+1<n&&HK[l+1]<HK[l])l++;if(HK[l]>=lk)break;HK[i]=HK[l];HV[i]=HV[l];i=l;}HK[i]=lk;HV[i]=lv;return v;};
-  for(const g of goals){if(blk[g])continue;D[g]=0;nb[g]=-1;push(0,g);}
+  for(const g of goals){if(B[g])continue;D[g]=0;nb[g]=-1;push(0,g);}
   while(n>0){
     const c=pop();if(done[c])continue;done[c]=1;
     const cx=c%GW,cy=(c/GW)|0;
     for(let k=0;k<8;k++){
       const x=cx+DXs[k],y=cy+DYs[k];if(x<0||y<0||x>=GW||y>=GH)continue;
-      const m=y*GW+x;if(blk[m])continue;
-      if(k>=4&&(blk[cy*GW+x]||blk[y*GW+cx]))continue;
+      const m=y*GW+x;if(B[m])continue;
+      if(k>=4&&(B[cy*GW+x]||B[y*GW+cx]))continue;
       if(done[m])continue;
       const nd=Math.fround(D[c]+(k<4?1:1.414)*cost[m]*(TR&&TR[m]?5:1));
       if(nd<D[m]){D[m]=nd;nb[m]=k^1;push(nd,m);}
@@ -1352,6 +1352,20 @@ function shipAdvField(){// ships on the attack head for the water nearest the en
   if(!S.fhqW||S.fhqW.hq!==S.hq[1]){const f=fieldToW(HQP[1].x,HQP[1].y);S.fhqW=f?Object.assign(Object.create(null),f,{hq:S.hq[1]}):{nb:new Int8Array(NC).fill(-2),w:1,hq:S.hq[1]};}
   return S.fhqW;
 }
+// 攻撃先を指定したとき: a field that also treats the enemy's fences and walls as solid, so it finds the openings.
+// Used only when the opening lies within 60 degrees either side of the line from the target to the soldier (detourOK);
+// further round than that, the soldier goes straight on and breaks through as before.
+function fenceBlk(side){const B=blk.slice();for(const o of S.ents){if(o.side===side||!o.k.hw||o.hp<=0)continue;const m=o.r+5;
+    const x0=Math.max(0,(o.x-o.k.hw-m)/CELL|0),x1=Math.min(GW-1,(o.x+o.k.hw+m)/CELL|0),y0=Math.max(0,(o.y-m)/CELL|0),y1=Math.min(GH-1,(o.y+m)/CELL|0);
+    for(let cy=y0;cy<=y1;cy++)for(let cx=x0;cx<=x1;cx++){const c=cy*GW+cx;if(!B[c])B[c]=5;}}return B;}
+function fieldToF(x,y,side){const g=goalCells(x,y,14);if(g[0]===undefined)return null;
+  let fk='';for(const o of S.ents)if(o.side!==side&&o.k.hw&&o.hp>0)fk+=o.id+',';const key='f'+side+':'+g[0]+':'+fk;
+  let f=S.fcache.get(key);if(!f){f=dijkstra(g,fenceBlk(side));f.fence=1;S.fcache.set(key,f);if(S.fcache.size>24)S.fcache.delete(S.fcache.keys().next().value);}return f;}
+function nearFence(u){let b=false;queryG(bgrid,u.x,u.y,u.r+80,o=>{if(!b&&o.side!==u.side&&o.k.hw&&o.hp>0&&Math.abs(u.y-o.y)<u.r+o.r+10&&Math.abs(u.x-o.x)<o.k.hw+60)b=true;});return b;}// in the line of a fence (fences run east-west)
+function pathLen(f,u,n){let c=cellOf(u.x,u.y),L=0;if(f.nb[c]===-2)return 1e9;for(let i=0;i<n;i++){const k=f.nb[c];if(k<0)return L;L+=k<4?CELL:CELL*1.414;c+=NOFF[k];}return L+999;}
+function detourOK(f,u,tx,ty){let c=cellOf(u.x,u.y);if(!(f.D[c]<1e9))return false;const b0=Math.atan2(u.y-ty,u.x-tx);
+  for(let i=0;i<6000;i++){const k=f.nb[c];if(k<0)break;c+=NOFF[k];const x=((c%GW)+.5)*CELL,y=(((c/GW)|0)+.5)*CELL;if(Math.hypot(x-tx,y-ty)<40)break;
+    let a=Math.atan2(y-ty,x-tx)-b0;a=Math.atan2(Math.sin(a),Math.cos(a));if(Math.abs(a)>Math.PI/3)return false;}return true;}
 function fieldTo(x,y){
   const g=goalCells(x,y,14),key=g[0];
   if(key===undefined)return null;
@@ -1490,11 +1504,12 @@ function query(x,y,r,fn){
   for(let cy=y0;cy<=y1;cy++)for(let cx=x0;cx<=x1;cx++){const c=grid[cy*SGC+cx];for(let i=0;i<c.length;i++)fn(c[i]);}
 }
 function gap(a,o){const dx=o.k.hw?Math.max(Math.abs(a.x-o.x)-o.k.hw,0):a.x-o.x;return Math.hypot(dx,a.y-o.y)-o.r;}
-function findTarget(u,rad,bOnly){
+function findTarget(u,rad,bOnly,skipHw){
   const c=[],G=bOnly?bgrid:gridS[1-u.side],R=rad+34,ux=u.x/CS|0,uy=u.y/CS|0,KR=Math.ceil(R/CS)+1;
   const test=o=>{
     if(o.side===u.side||o.hp<=0||o.k.pit)return;
     if(bOnly&&!o.k.build)return;
+    if(skipHw&&o.k.hw)return;
     if(o.k.ship&&!u.k.ranged)return;// only arrows (and other ships) reach a ship
     if(u.k.ship&&!o.k.build&&!o.k.ship&&!u.k.ranged)return;
     let d=gap(u,o);if(d>rad)return;if(o.k.hw)d+=12;
@@ -1581,7 +1596,13 @@ function moveStep(u,dx,dy,dt){
 }
 function effR0(u){return u.k.rng+45*hu(u);}
 // one of your own standing (not marching) within r, ahead in the direction (dx,dy)
-function blockedBy(u,dx,dy,r){let b=false;queryG(grid,u.x,u.y,r,q=>{if(!b&&q!==u&&q.side===u.side&&!q.k.build&&q.st!=='move'&&(q.x-u.x)*dx+(q.y-u.y)*dy>0)b=true;});return b;}
+function blockedBy(u,dx,dy,r,gx,gy){let b=false;queryG(grid,u.x,u.y,r,q=>{if(!b&&q!==u&&q.side===u.side&&!q.k.build&&q.st!=='move'&&(q.x-u.x)*dx+(q.y-u.y)*dy>0&&(gx==null||Math.hypot(q.ax-gx,q.ay-gy)<YLD_R))b=true;});return b;}
+// men standing round the same point you were sent to are your own crowd: you stop at its edge. Anyone else steps aside.
+const YLD_R=75;const ydest=u=>[u.gx??u.ax,u.gy??u.ay];
+// someone of yours walking through: the men standing just ahead of him step to the side of his path for a moment
+function yieldTo(u,dir){const L=u.r*2.6+8,D=ydest(u);queryG(grid,u.x,u.y,L,o=>{if(o===u||o.side!==u.side||o.k.build||o.k.ship||o.st==='move'||o.hp<=0||o.inR||Math.hypot(o.ax-D[0],o.ay-D[1])<YLD_R)return;
+  const rx=o.x-u.x,ry=o.y-u.y,f=rx*dir[0]+ry*dir[1];if(f<=0)return;const sd=-rx*dir[1]+ry*dir[0];if(Math.abs(sd)>u.r+o.r+4)return;
+  const sg=Math.abs(sd)>.5?Math.sign(sd):(o.id&1?1:-1);o.ydx=(-dir[1]*sg-dir[0]*.7)/1.22;o.ydy=(dir[0]*sg-dir[1]*.7)/1.22;o.yldT=S.t+.4;});}
 function arrive(u){
   if(u.then==='return'){u.then=null;u.st='move';u.ax=u.gx=u.home.x;u.ay=u.gy=u.home.y;u.fld=fieldTo(u.ax,u.ay);if(u.side===0)toast(TT('忍者が引き返します','The ninja is heading back'));return;}
   u.st=u.then||'hold';u.then=null;
@@ -1640,7 +1661,7 @@ function updEnt(u,dt){
     else if(k.eng)u.tg=findTarget(u,st==='hold'?80:k.sight,true)||findTarget(u,40);
     else if(k.siege)u.tg=findTarget(u,effR0(u),true)||findTarget(u,st==='hold'?effR0(u):k.sight);
     else{if(!k.ranged&&!k.ship&&!k.ninja)u.inWall=S.phase==='battle'&&st==='hold'&&behindWall(u.x,u.y,u.side);
-    u.tg=findTarget(u,st==='move'?26:st==='hold'?(u.core===2?(k.ranged?k.rng:60):k.ranged?Math.max(80,k.rng):u.inWall?WALL_BOW:80):G?(G.cmd==='atk'?k.sight:(k.ranged?Math.max(95,k.rng):95)):k.sight);}}
+    u.tg=findTarget(u,st==='move'?26:st==='hold'?(u.core===2?(k.ranged?k.rng:60):k.ranged?Math.max(80,k.rng):u.inWall?WALL_BOW:80):G?(G.cmd==='atk'?k.sight:(k.ranged?Math.max(95,k.rng):95)):k.sight,false,st==='move'&&u.noWall&&u.noWall===u.fld);}}
   let t=u.tg;
   if(t&&t.hp<=0)t=u.tg=null;
   if(t&&st==='hold'&&(u.core===2?!k.ranged&&Math.hypot(t.x-HQP[1].x,t.y-HQP[1].y)>(MODE==='local'?92:150)*.95:Math.hypot(t.x-u.ax,t.y-u.ay)>130))t=u.tg=null;// the HQ garrison meets anything inside the palisade, but never goes past it
@@ -1671,26 +1692,36 @@ function updEnt(u,dt){
   }else if(st==='adv'){
     dir=fieldDir(k.ship?shipAdvField():S.fhq[u.side],u);
   }else if(st==='move'){
-    const dx=u.ax-u.x,dy=u.ay-u.y,dd=Math.hypot(dx,dy);
+    const dx=u.ax-u.x,dy=u.ay-u.y,dd0=Math.hypot(dx,dy),nw=u.noWall&&u.noWall===u.fld;
+    // going round a fence: how near you are counts along the way round, not across the fence
+    const dd=nw&&dd0<200?Math.max(dd0,pathLen(u.fld,u,40)):dd0;
+    if(nw){if(dd<(u.nwBest??1e9)-4){u.nwBest=dd;u.nwT=0;}else if((u.nwT=(u.nwT||0)+dt)>3){u.noWall=null;u.nwBest=null;}}// no way round after all: break through
     // near the point but hemmed in by your own men: stop where you are, instead of shoving at the crowd for ever
-    if(dd<45&&!u.k.ship&&(u.mvNear=(u.mvNear||0)+dt)>1.2){u.ax=u.x;u.ay=u.y;u.mvNear=0;u.mvBest=null;arrive(u);}// close by for over a second: good enough
+    // going round: never stop in the opening itself (that would plug it for everyone behind)
+    const inGap=nw&&dd0<200&&nearFence(u);
+    if(dd<45&&!u.k.ship&&!inGap&&(u.mvNear=(u.mvNear||0)+dt)>1.2){u.ax=u.x;u.ay=u.y;u.mvNear=0;u.mvBest=null;arrive(u);}// close by for over a second: good enough
     else if(dd>=45)u.mvNear=0;
     if(u.st==='move'&&dd<160&&!u.k.ship){if(dd<(u.mvBest??1e9)-4){u.mvBest=dd;u.mvT=0;}else if((u.mvT=(u.mvT||0)+dt)>.6){
-        // stuck: close to the point, or up against men of yours who have already stopped there
-        const wall=dd<45||blockedBy(u,dx,dy,u.r*3+6);
+        // stuck: close to the point, or at the edge of the crowd already standing round it. (Men of yours standing
+        // anywhere else step aside to let you through instead - see yieldTo)
+        const D=ydest(u),fd=nw&&fieldDir(u.fld,u),wall=!inGap&&(dd<45||blockedBy(u,fd?fd[0]:dx,fd?fd[1]:dy,u.r*3+6,D[0],D[1]));
         if(wall){u.ax=u.x;u.ay=u.y;u.mvBest=null;u.mvT=0;arrive(u);}else u.mvT=0;}}else u.mvBest=null;
     if(u.st!=='move'){}
     else if(dd<9){u.mvBest=null;u.mvNear=0;arrive(u);}
-    else if(dd<26&&(k.ship||los(u.x,u.y,u.ax,u.ay)))dir=[dx/dd,dy/dd];
-    else dir=(u.fld&&fieldDir(u.fld,u))||[dx/dd,dy/dd];
+    else if(dd<26&&(k.ship||los(u.x,u.y,u.ax,u.ay)))dir=[dx/dd0,dy/dd0];
+    else dir=(u.fld&&fieldDir(u.fld,u))||[dx/dd0,dy/dd0];
+    if(dir&&u.st==='move'&&!k.ship)yieldTo(u,dir);
   }else{
     // standing: walk back to the post only when pushed well off it, and stop just short; if the crowd will not let you
     // back, settle where you are - no shuffling on the spot
     const dx=u.ax-u.x,dy=u.ay-u.y,dd=Math.hypot(dx,dy);
-    if(!u.back&&dd>10&&!u.core&&blockedBy(u,dx,dy,u.r*2.4+4)){u.ax=u.x;u.ay=u.y;}// pushed aside by a neighbour standing in the way back: this is the new spot
-    else if(u.back?dd>3:dd>10){u.back=1;dir=[dx/dd,dy/dd];if(dd<(u.bkBest??1e9)-1){u.bkBest=dd;u.bkT=0;}else if((u.bkT=(u.bkT||0)+dt)>.6&&dd<30&&!u.core){u.ax=u.x;u.ay=u.y;u.back=0;u.bkBest=null;dir=null;}}
+    // (a man who stepped aside for someone passing keeps his post and walks back to it once the way is clear)
+    if((u.yldT||0)>S.t-.8){u.bkBest=null;u.bkT=0;if(u.back?dd>3:dd>10)u.back=1;}
+    else if(!u.back&&dd>10&&!u.core&&S.t-(u.yldT||-99)>4&&blockedBy(u,dx,dy,u.r*2.4+4)){u.ax=u.x;u.ay=u.y;}// pushed aside within a crowd: this is the new spot
+    else if(u.back?dd>3:dd>10){u.back=1;dir=[dx/dd,dy/dd];if(dd<(u.bkBest??1e9)-1){u.bkBest=dd;u.bkT=0;}else if((u.bkT=(u.bkT||0)+dt)>(blockedBy(u,dx,dy,u.r*2.4+4)?2.5:.6)&&dd<30&&!u.core){u.ax=u.x;u.ay=u.y;u.back=0;u.bkBest=null;dir=null;}}
     else{u.back=0;u.bkBest=null;}
   }
+  if(!t&&st!=='move'&&(u.yldT||0)>S.t)dir=[u.ydx,u.ydy];
   if(dir){moveStep(u,dir[0],dir[1],dt);u.mv=1;}else u.mv=0;
   const c=Math.cos(u.ang);if(c>.3)u.f=1;else if(c<-.3)u.f=-1;
   const px=u.x,py=u.y;
@@ -1708,7 +1739,7 @@ function updEnt(u,dt){
   queryG(grid,u.x,u.y,u.r+7,o=>{
     if(o===u||o.k.build)return;
     const dx=u.x-o.x,dy=u.y-o.y,rr=u.r+o.r,d2=dx*dx+dy*dy;
-    if(d2<rr*rr&&d2>1e-4){const dd=Math.sqrt(d2),p=(rr-dd)/dd*.5;u.x+=dx*p;u.y+=dy*p;}
+    if(d2<rr*rr&&d2>1e-4){const dd=Math.sqrt(d2),um=u.st==='move',om=o.st==='move',w=o.side!==u.side||um===om?.5:um?.15:.85,p=(rr-dd)/dd*w;u.x+=dx*p;u.y+=dy*p;}
   });
   u.x=clamp(u.x,3,W-3);u.y=clamp(u.y,3,H-3);
   if(!passU(u,u.x,u.y)&&passU(u,px,py)){u.x=px;u.y=py;}
@@ -1743,7 +1774,7 @@ function step(dt){
   if(S.kt)ktTick();
   buildGrid();
   S.fogT-=dt;if(S.fogT<=0){S.fogT=.3;computeFog();}
-  if(S.fieldsDirty){S.fieldsDirty=0;rebuildHQFields();for(const e of S.ents)if(e.st==='move'&&e.fld&&!e.k.build)e.fld=e.k.ship?fieldToW(e.gx??e.ax,e.gy??e.ay):fieldTo(e.gx??e.ax,e.gy??e.ay);}
+  if(S.fieldsDirty){S.fieldsDirty=0;rebuildHQFields();for(const e of S.ents)if(e.st==='move'&&e.fld&&!e.k.build){const f=e.noWall&&e.noWall===e.fld;e.fld=e.k.ship?fieldToW(e.gx??e.ax,e.gy??e.ay):f?fieldToF(e.gx??e.ax,e.gy??e.ay,e.side):fieldTo(e.gx??e.ax,e.gy??e.ay);e.noWall=f?e.fld:null;}}
   if(S.intel.length&&S.t-S.intel[0].t>70)S.intel=S.intel.filter(i=>S.t-i.t<=70);
   ai(dt);
   S.flT-=dt;if(S.flT<=0){S.flT=.4;computeFlanks();S.shr=[0,0];for(const e of S.ents)if(e.k.shrine&&e.hp>0)S.shr[e.side]=Math.min(6,S.shr[e.side]+e.k.shrine);}
@@ -1769,7 +1800,7 @@ function step(dt){
   for(let i=S.fx.length-1;i>=0;i--){const f=S.fx[i];f.life-=dt;if(f.ty==='text')f.y-=12*dt;if(f.life<=0)S.fx.splice(i,1);}
   if(!S.over&&S.hq[1].hp<=0){const rest=(S.ehq||[]).filter(e=>e.hp>0);
     if(rest.length){S.hq[1]=rest[0];HQP[1]={x:rest[0].x,y:rest[0].y};rebuildHQFields();toast(TT('敵の本陣を一つ落とした！ もう一つの本陣へ','One enemy HQ has fallen! On to the other'));SFX.drums();}}
-  if(!S.over){if(S.hq[1].hp<=0)endGame(true);else if(S.hq[0].hp<=0)endGame(false);}
+  if(!S.over){if(S.hq[1].hp<=0){if(S.kt&&S.kt.def)S.kt.counter=1;endGame(true);}else if(S.hq[0].hp<=0)endGame(false);}
 }
 function startBattle(){
   S.phase='battle';S.buildLeft=0;if(S.kt)try{ktNanori();}catch(e){}
@@ -6297,9 +6328,11 @@ function ktCallsTick(){if(!S||!S.kt||S.over||S.kt.survey)return;const K_=S.kt;
   for(const c of K_.calls)if(!c.in&&S.t>c.at){c.in=1;ktAdd(S.pool,c.g);S.ktLim+=ktSum(c.g);(S.ktCalls||(S.ktCalls=[])).push({name:c.from+'国軍',g:{...c.g}});SFX.drums();toast(TT(`後詰めの${c.from}国軍 ${ktSum(c.g)}人が着いた！ 下のボタンから出せる`,`${c.from} Army of ${ktSum(c.g)} has arrived! Place them from the buttons below`));updateButtons();}}
 function ktTick(){ktCallsTick();if(!S||!S.kt||S.phase!=='battle'||S.over||S.kt.survey)return;const K_=S.kt;
   if(K_.eBack&&!K_.eBackIn&&S.battleT>K_.eBackAt){K_.eBackIn=1;ktAdd(S.epool,K_.eBack.g);SFX.drums();toast(TT(`敵の後詰め、${K_.eBack.from}国軍 ${ktSum(K_.eBack.g)}人が駆けつけた！`,`${ktSum(K_.eBack.g)} enemy reinforcements arrive from ${pn(K_.eBack.from)}!`));}
+  if(K_.def&&!K_.cHint&&S.battleT>8){K_.cHint=1;toast(TT(`敵陣を落とせば、逆に${pn(K_.eFrom)}を攻め取れる`,`Break the enemy camp and ${pn(K_.eFrom)} is yours in turn`));}
   // everyone on one side gone (and nobody left to place or on the way): that side has lost
   K_.chkT=(K_.chkT||0)+1;if(K_.chkT%30===0&&S.battleT>5){const eRoom=true,mRoom=true;/* every soldier left can still be placed once others fall *//* troops past the 1000 that may stand on the field cannot fight on */
   const e=ktSum(ktAlive(1))+(eRoom?ktSum(S.epool):0)+(K_.eBack&&!K_.eBackIn?1:0),m=ktSum(ktAlive(0))+(mRoom?ktSum(S.pool):0)+K_.calls.filter(c=>!c.in).length;
+    if(!e&&K_.def&&S.hq[1].hp>0&&ktNearCamp()){if(!K_.cTold){K_.cTold=1;SFX.drums();toast(TT(`敵の軍は尽きた！ このまま敵陣を落とせば${pn(K_.eFrom)}を攻め取れる`,`The enemy army is spent! Take its camp and ${pn(K_.eFrom)} is yours`));}return;}
     if(!e){toast(TT('敵の兵はもういない！','The enemy army is gone!'));endGame(true);return;}if(!m){endGame(false);return;}}
   }
 // who can still come: each of your provinces once (half its troops, up to 300), arriving sooner from nearer
@@ -6315,6 +6348,8 @@ function ktCallBack(){const K_=S.kt,O=ktBackOpts();if(!O.length){toast(TT('呼�
   document.querySelectorAll('.ktbk [data-i]').forEach(b=>b.onclick=()=>{const o=O[+b.dataset.i];K_.calls.push({...o,at:S.t+o.sec,in:0});SFX.horn();resume();
     toast(TT(`後詰めに${o.from}国軍 ${ktSum(o.g)}人を呼んだ。${o.sec}秒ほどで着く`,`Reinforcements called: ${ktSum(o.g)} from ${pn(o.from)}, about ${o.sec} s away`));updateButtons();});
   $('#kbNo').onclick=()=>resume();}
+// any soldier of yours close to the enemy camp (a defence does not end while you stand at its gates)
+function ktNearCamp(){const H=HQP[1];for(const e of S.ents)if(e.side===0&&e.hp>0&&!e.k.build&&!e.k.ship&&Math.hypot(e.x-H.x,e.y-H.y)<650)return true;return false;}
 function ktAlive(side){const g={};for(const e of S.ents){if(e.side!==side||e.hp<=0)continue;if(e.cargo)for(const u of e.cargo)if(KT_KINDS.includes(u.kind))g[u.kind]=(g[u.kind]||0)+1;if(e.k.build||e.k.ship||!KT_KINDS.includes(e.kind))continue;g[e.kind]=(g[e.kind]||0)+1;}return g;}
 // the battle is over: survivors go home (or hold the province taken); the battle's own time passes on the map
 function ktEnd(win,retreat){const kt=SAVE.kt,K_=S.kt,surv=ktAdd(ktAlive(0),S.pool),esurv=ktAdd(ktAlive(1),S.epool);
@@ -6324,7 +6359,16 @@ function ktEnd(win,retreat){const kt=SAVE.kt,K_=S.kt,surv=ktAdd(ktAlive(0),S.poo
   const res={win,def:!!K_.def,target:K_.target,from:K_.from,eFrom:K_.eFrom,sent,back:ktSum(surv),lost:Math.max(0,sent-ktSum(surv)),kills:S.kills,retreat:!!retreat};
   if(K_.def){// your province was attacked
     if(kt.en[K_.eFrom])ktAdd(kt.en[K_.eFrom].g,K_.eArmy,-1);
-    if(win){kt.own[K_.target].g=surv;if(kt.en[K_.eFrom])ktAdd(kt.en[K_.eFrom].g,esurv);}
+    if(win&&K_.counter&&kt.en[K_.eFrom]){// you broke the invaders' camp: their province is yours in turn
+      // the men who went over to the enemy side hold it; the rest (and those never placed) stay home
+      const fw={};for(const e of S.ents){if(e.side!==0||e.hp<=0||e.k.build||e.k.ship||!KT_KINDS.includes(e.kind))continue;
+        if(Math.hypot(e.x-HQP[1].x,e.y-HQP[1].y)<Math.hypot(e.x-HQP[0].x,e.y-HQP[0].y))fw[e.kind]=(fw[e.kind]||0)+1;}
+      const stay=ktAdd({...surv},fw,-1),E0=kt.en[K_.eFrom],run=ktAdd({...E0.g},esurv);
+      // what was left in their province, and the invaders still alive, fall back to their strongest neighbour
+      const to=[...ktAdj()[K_.eFrom]].filter(q=>kt.en[q]).sort((a,b)=>ktSum(kt.en[b].g)-ktSum(kt.en[a].g))[0];if(to&&ktSum(run))ktAdd(kt.en[to].g,run);
+      const kp=E0.keep;delete kt.en[K_.eFrom];kt.own[K_.target].g=stay;kt.own[K_.eFrom]={g:fw,fields:kp?kp.fields:[],cs:kp?kp.cs:[],tr:kp?kp.tr:[]};kt.fresh=K_.eFrom;
+      res.counter=1;res.fwd=ktSum(fw);res.efled=to&&ktSum(run)?to:null;}
+    else if(win){kt.own[K_.target].g=surv;if(kt.en[K_.eFrom])ktAdd(kt.en[K_.eFrom].g,esurv);}
     else{res.fled=ktLose(K_.target,K_.eFrom,esurv,surv);}}
   else if(win){const kp=kt.en[K_.target]&&kt.en[K_.target].keep;delete kt.en[K_.target];kt.own[K_.target]={g:surv,fields:kp?kp.fields:[],cs:kp?kp.cs:[],tr:kp?kp.tr:[]};kt.fresh=K_.target;}
   else{if(home)ktAdd(home.g,surv);kt.en[K_.target]={g:esurv,cd:kt.en[K_.target]&&kt.en[K_.target].cd};}
@@ -6334,7 +6378,8 @@ function ktEnd(win,retreat){const kt=SAVE.kt,K_=S.kt,surv=ktAdd(ktAlive(0),S.poo
   kt.log=[...(kt.log||[]).slice(-19),{t:Date.now(),target:K_.target,win:win?1:0,def:K_.def?1:0}];save();return res;}
 function ktCap(g){const o={};let left=KT_MAXG;for(const k of KT_KINDS){const v=Math.min(g[k]||0,left);if(v)o[k]=v;left-=v;}return o;}
 function showKtEnd(r){
-  const msg=r.def?(r.win?TT(`${pn(r.target)}を守り抜いた！ ${pn(r.eFrom)}の軍は退いた。残った兵 ${r.back}人。`,`${pn(r.target)} held! The army of ${pn(r.eFrom)} fell back. ${r.back} troops remain.`)
+  const msg=r.counter?TT(`敵陣を落とし、${pn(r.eFrom)}を逆に攻め取った！ 攻め込んだ兵 ${r.fwd}人がこの国を守り、${pn(r.target)}には${r.back-r.fwd}人が残る。`,`You broke the enemy camp and took ${pn(r.eFrom)} in turn! ${r.fwd} troops hold it; ${r.back-r.fwd} stay in ${pn(r.target)}.`)
+    :r.def?(r.win?TT(`${pn(r.target)}を守り抜いた！ ${pn(r.eFrom)}の軍は退いた。残った兵 ${r.back}人。`,`${pn(r.target)} held! The army of ${pn(r.eFrom)} fell back. ${r.back} troops remain.`)
       :TT(`${pn(r.target)}を奪われた。${r.fled&&r.back?`生き残り${r.back}人が${pn(r.fled)}へ退いた。`:''}`,`${pn(r.target)} was lost.${r.fled&&r.back?` ${r.back} survivors fell back to ${pn(r.fled)}.`:''}`))
     :r.win?TT(`${pn(r.target)}を攻め取った！ 生き残った兵 ${r.back}人がこの国を守る。`,`${pn(r.target)} is yours! ${r.back} survivors hold it.`):TT(`${pn(r.target)}は落とせなかった。生き残った兵 ${r.back}人が${pn(r.from)}へ戻った。`,`${pn(r.target)} held out. ${r.back} survivors returned to ${pn(r.from)}.`);
   openOv('end',`<div class="card">
@@ -6505,7 +6550,7 @@ function applyLang(){
   document.querySelectorAll('.ub').forEach(b=>{const kd=b.id.slice(3),n=b.querySelector('.nm');if(n)n.textContent=kd==='cmd'?TT('指揮','Command'):nm(K[kd]);});
   try{if(S){updateButtons();hud();}else{$('#lv').textContent=TT('第1陣','Battle 1');$('#phase').textContent=TT('陣地構築','Deploy');$('#rate').textContent=TT('+8.0/秒','+8.0/s');$('#modeBtn').textContent=TT('全軍突撃','All attack');$('#startBtn').innerHTML='<i class="ico ico-saihai"></i><span>'+TT('開戦する','Start battle')+'</span>';}}catch(e){}
 }
-const APP_VER='3D-2026.11.21-1';
+const APP_VER='3D-2026.11.29-2';
 // brush-written labels on the home screen (Japanese only): images of the calligraphy, text kept for screen readers
 function BW(k,t){return`<span class="wimg w-${k}" role="img" aria-label="${t}"></span>`;}
 function WT(k,ja,en){return EN()?en:BW(k,ja);}
@@ -7049,13 +7094,15 @@ function order(us,ex,ey){
   const[cx,cy]=centroid(us);
   if(fl.D[cellOf(cx,cy)]>=1e9){toast(TT('そこへは行けません（川や岩山でふさがれています）','Can\'t go there (blocked by rivers or crags)'));return'x';}
   const gens=us.filter(u=>u.k.gen);
+  const fF=!build&&S.ents.some(o=>o.side===1&&o.k.hw&&o.hp>0)?fieldToF(ex,ey,0):null;
   for(const u of us){
     if(u.lord&&gens.includes(u.lord)&&u.st==='gen')continue;
     if(!u.k.gen)u.lord=null;else u.userMove=1;
     let ox=(u.x-cx)*.85,oy=(u.y-cy)*.85;const L=Math.hypot(ox,oy);if(L>44){ox*=44/L;oy*=44/L;}
     let ax=clamp(ex+ox,5,W-5),ay=clamp(ey+oy,build?PZ+5:5,H-5);
     if(!passable(ax,ay)){ax=ex;ay=ey;}
-    u.ax=ax;u.ay=ay;u.gx=ex;u.gy=ey;u.st='move';u.fld=fl;u.tg=null;u.rt=0;u.boardOn=null;
+    u.ax=ax;u.ay=ay;u.gx=ex;u.gy=ey;u.st='move';u.fld=fl;u.tg=null;u.rt=0;u.boardOn=null;u.noWall=null;u.nwBest=null;u.nwT=0;
+    if(fF&&!u.k.ninja&&detourOK(fF,u,ex,ey)){u.fld=u.noWall=fF;}
     if(u.k.ninja&&!build){u.then='return';if(u.y>=PZ)u.home={x:u.x,y:u.y};else if(!u.home)u.home={x:u.x,y:PZ+40};}
   }
   S.tutMoved=1;SFX.click();
@@ -7217,7 +7264,7 @@ applyLang();
 if(SAVE.ie==null)showNanori({first:1,back:showTitle});else showTitle();
 try{const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App;
   if(A)A.addListener('backButton',()=>{if(ov.hidden){showPause();return;}if(ovMode==='pause')resume();else if(ovMode==='help')helpBack();else if(ovMode==='title')A.exitApp();else showTitle();});}catch(e){}
-if(/[?&]shots/.test(location.search))window.__k={setFog:v=>{FOG=v;},eCut,cellOf,kt:{ktTurn,ktFocus,get V(){return KTV},set V(v){KTV=v},ktColours,ktRefresh,ktAdvance,ktMarch,ktDefend,ktAuto,ktEvent,ktInvasion,ktNew,ktTapLL,ktMPReg,ktBackOpts,ktNatCount,ktAdj,ktEnd},get WORLD(){return WORLD},snapshot,setEnemyStyle,buildSprites,fieldTo,REGIONS,toScreen,order,nearWater,ownDockNear,upgradeAt,passable,water,place,canBuild,setSel:v=>{sel=v;mode='place';},get EZ0(){return EZ0},step,render,buildBuildingSprites,BSPR,drawLord,lordTier,PAL4:PAL,trenchCost,SAVE,save,get E(){return E},get EW(){return EW},get EH(){return EH},get ER(){return ER},get SPR(){return SPR},UNITK,setGenCmd,assignRetinue,saveCampaign,campCarry,get EZ(){return EZ},get EZ0(){return EZ0},get HQP(){return HQP},drawRider,PAL,drawMon,myMon,get S(){return S},upgradeAt,computeFog,visAt,mk,tryTrench,spawn,startBattle,startLevel,cam,fitView,homeView,clampCam,order,fieldTo,elev,get PZ(){return PZ},get H(){return H},get W(){return W},get running(){return running},set running(v){running=v},R3,get blk(){return blk},get CELL(){return CELL},get GW(){return GW},K};
+if(/[?&]shots/.test(location.search))window.__k={setFog:v=>{FOG=v;},fieldToF,detourOK,eCut,cellOf,kt:{ktTurn,ktFocus,get V(){return KTV},set V(v){KTV=v},ktColours,ktRefresh,ktAdvance,ktMarch,ktDefend,ktAuto,ktEvent,ktInvasion,ktNew,ktTapLL,ktMPReg,ktBackOpts,ktNatCount,ktAdj,ktEnd},get WORLD(){return WORLD},snapshot,setEnemyStyle,buildSprites,fieldTo,REGIONS,toScreen,order,nearWater,ownDockNear,upgradeAt,passable,water,place,canBuild,setSel:v=>{sel=v;mode='place';},get EZ0(){return EZ0},step,render,buildBuildingSprites,BSPR,drawLord,lordTier,PAL4:PAL,trenchCost,SAVE,save,get E(){return E},get EW(){return EW},get EH(){return EH},get ER(){return ER},get SPR(){return SPR},UNITK,setGenCmd,assignRetinue,saveCampaign,campCarry,get EZ(){return EZ},get EZ0(){return EZ0},get HQP(){return HQP},drawRider,PAL,drawMon,myMon,get S(){return S},upgradeAt,computeFog,visAt,mk,tryTrench,spawn,startBattle,startLevel,cam,fitView,homeView,clampCam,order,fieldTo,elev,get PZ(){return PZ},get H(){return H},get W(){return W},get running(){return running},set running(v){running=v},R3,get blk(){return blk},get CELL(){return CELL},get GW(){return GW},K};
 if(IMPORT_MSG)setTimeout(()=>toast(IMPORT_MSG==='ok'?TT('元の武家合戦の記録を引き継ぎました','Progress copied from the original Buke Kassen'):TT('元の武家合戦の記録は見つかりませんでした。新しく始めます','No progress found in the original Buke Kassen. Starting fresh')),600);
 requestAnimationFrame(frame);
 })();
