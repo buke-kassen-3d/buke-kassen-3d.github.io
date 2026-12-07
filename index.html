@@ -51,6 +51,23 @@ header{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:1
 .mp>span{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;align-items:center;justify-content:space-between;padding:0 8px;font-size:12px;font-weight:700;text-shadow:0 1px 2px #000}
 #stage{flex:1;min-height:0;position:relative;border-radius:4px;overflow:hidden;background:#0d100f;box-shadow:0 0 0 1px #000}
 #cv{display:block;width:100%;height:100%}
+#heroUI{position:absolute;inset:0;z-index:4;touch-action:none;user-select:none;-webkit-user-select:none}
+#heroUI .hst{position:absolute;left:10px;top:10px;display:flex;flex-direction:column;gap:4px;color:#f4e6c0;font:700 12px/1.2 system-ui,sans-serif;text-shadow:0 1px 2px #000;pointer-events:none}
+#heroUI .hp{width:150px;height:9px;background:#2a1d14;border:1px solid #c9a24a;border-radius:3px;overflow:hidden}
+#heroUI .hp i{display:block;height:100%;background:linear-gradient(#e2c15a,#a8781e)}
+#heroUI .hp.w i{background:linear-gradient(#e2533f,#8e1d12)}
+#heroUI .wnd{color:#ff8a70;font-size:14px}
+#heroUI .stick{position:absolute;width:110px;height:110px;margin:-55px 0 0 -55px;border-radius:50%;border:2px solid rgba(244,230,192,.45);background:rgba(20,16,10,.25);pointer-events:none}
+#heroUI .stick i{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:rgba(244,230,192,.55)}
+#heroUI .hbt{position:absolute;border-radius:50%;border:2px solid #c9a24a;background:rgba(32,22,14,.78);color:#f4e6c0;font:800 15px/1 "Shippori Mincho B1",serif;display:flex;align-items:center;justify-content:center}
+#heroUI .hbt:active,#heroUI .hbt.on{background:rgba(150,40,26,.85)}
+#heroUI #hAtk{right:22px;bottom:26px;width:84px;height:84px;font-size:24px}
+#heroUI #hMount{right:118px;bottom:22px;width:54px;height:54px}
+#heroUI #hGuard{right:30px;bottom:124px;width:54px;height:54px}
+#heroUI #hStrat{right:10px;top:10px;width:auto;height:34px;border-radius:6px;padding:0 10px;font-size:13px}
+body.heroOn #side,body.heroOn #forts{display:none}
+body.heroOn #mini{top:52px!important;bottom:auto!important;right:10px!important;left:auto!important}
+#heroBack{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:4;display:flex;gap:8px;white-space:nowrap}
 #toast{position:absolute;left:50%;bottom:12px;z-index:4;transform:translateX(-50%);background:rgba(10,12,11,.88);border:1px solid var(--line);padding:6px 12px;border-radius:20px;font-size:12px;pointer-events:none;opacity:0;transition:opacity .2s;max-width:92%;text-align:center}
 #toast.on{opacity:1}
 .units{display:grid;grid-template-columns:repeat(8,1fr);gap:3px;flex:none}
@@ -445,6 +462,7 @@ body.home #ov .cb.hot{background:var(--shu);border-color:var(--shu);color:#fff}
     <button class="cb" id="spdBtn">×1</button>
     <button class="cb" id="panBtn" aria-pressed="false" data-en="Pan">視点</button>
     <button class="cb" id="fitBtn" data-en="Map">全体</button>
+    <button class="cb hot" id="heroBtn" data-en="General" hidden>武将</button>
   </div>
  </div>
 </div>
@@ -528,6 +546,8 @@ const K={
 const cls=k=>k.id==='cav'||k.id==='aka'||k.id==='gen'?'horse':k.id;
 const COUNTER={eng:{},sword:{spear:1.5,cannon:1.5,eng:1.4},spear:{horse:2.5,hcav:2.5,cannon:1.5},archer:{sword:1.3,hcav:1.15},horse:{archer:2.2,hcav:1.8,sword:1.15,cannon:2,ninja:1.5},hcav:{sword:1.2,spear:1.15,cannon:1.3}};
 for(const k in K)K[k].id=k;
+// 武将モード: the general on foot (the same general, off his horse)
+const KGF={...K.gen,id:'genf',horse:0,spd:34,rng:10,cd:.8,r:4.6};
 const ORDER=['sword','spear','archer','cav','hcav','aka','eng','ship','cmd','tower','fence','up','trench','pit','shrine','dock'];
 const UNITK=['sword','spear','archer','cav','hcav','aka','eng'];
 // the level a unit unlocks at: in 天下布武 by region (horse archers from the 2nd region, ships from 北陸)
@@ -1570,6 +1590,7 @@ function wallShot(u,t){
 }
 function hit(t,d,pin,src){
   if(t.hp<=0)return;
+  if(t===S.hero){heroHurt(t,d);return;}
   t.hp-=d*(1-.05*S.shr[t.side]);
   if(pin){if(src.side===0)S.pincers++;if(S.t-t.pf>.7){t.pf=S.t;S.fx.push({ty:'ring',x:t.x,y:t.y,life:.45,max:.45});}}
 }
@@ -1579,7 +1600,7 @@ function hit(t,d,pin,src){
 const MOVE3=.6;
 function moveStep(u,dx,dy,dt){
   const h0=u.k.ship?0:elev(u.x,u.y),h1=u.k.ship?0:elev(u.x+dx*6,u.y+dy*6);
-  const cc=cellOf(u.x,u.y),sp=MOVE3*(u.sm||1)*u.k.spd*clamp(1-(h1-h0)/6*60,.55,1.6)*spd[cc]*(TR[cc]?.2:1)*(u.chargeT>0?1.25:1)*(u.dash?1.75:1);
+  const cc=cellOf(u.x,u.y),sp=MOVE3*(u.sm||1)*u.k.spd*clamp(1-(h1-h0)/6*60,.55,1.6)*spd[cc]*(TR[cc]?.2:1)*(u.chargeT>0?1.25:1)*(u.dash?1.75:1)*(u.hsp??1);
   const nx=u.x+dx*sp*dt,ny=u.y+dy*sp*dt,here=passU(u,u.x,u.y);
   if(passU(u,nx,ny)||!here){u.x=nx;u.y=ny;}
   else if(passU(u,nx,u.y))u.x=nx;
@@ -1600,7 +1621,7 @@ function blockedBy(u,dx,dy,r,gx,gy){let b=false;queryG(grid,u.x,u.y,r,q=>{if(!b&
 // men standing round the same point you were sent to are your own crowd: you stop at its edge. Anyone else steps aside.
 const YLD_R=75;const ydest=u=>[u.gx??u.ax,u.gy??u.ay];
 // someone of yours walking through: the men standing just ahead of him step to the side of his path for a moment
-function yieldTo(u,dir){const L=u.r*2.6+8,D=ydest(u);queryG(grid,u.x,u.y,L,o=>{if(o===u||o.side!==u.side||o.k.build||o.k.ship||o.st==='move'||o.hp<=0||o.inR||u.core!==2&&Math.hypot(o.ax-D[0],o.ay-D[1])<YLD_R)return;
+function yieldTo(u,dir){const L=u.r*2.6+8,D=ydest(u);queryG(grid,u.x,u.y,L,o=>{if(o===u||o.side!==u.side||o.k.build||o.k.ship||o.st==='move'||o===S.hero||o.hp<=0||o.inR||u.core!==2&&Math.hypot(o.ax-D[0],o.ay-D[1])<YLD_R)return;
   const rx=o.x-u.x,ry=o.y-u.y,f=rx*dir[0]+ry*dir[1];if(f<=0)return;const sd=-rx*dir[1]+ry*dir[0];if(Math.abs(sd)>u.r+o.r+4)return;
   const sg=Math.abs(sd)>.5?Math.sign(sd):(o.id&1?1:-1);o.ydx=(-dir[1]*sg-dir[0]*.7)/1.22;o.ydy=(dir[0]*sg-dir[1]*.7)/1.22;o.yldT=S.t+.4;});}
 function arrive(u){
@@ -1670,6 +1691,7 @@ function updEnt(u,dt){
     if((tx*d[0]+ty*d[1])/tl<.35)t=u.tg=null;}
   if(t&&G&&Math.hypot(t.x-gax,t.y-gay)>(G.cmd==='atk'?240:130))t=u.tg=null;
   let dir=null;u.inR=0;u.dash=0;
+  if(u===S.hero){t=null;st='hero';}
   if(k.eng&&S.phase==='battle'&&u.side===1&&!(t&&gap(u,t)<=k.rng)){
     let best=null,bd=18;for(const tr of S.trenches){const d=Math.hypot(tr.x-u.x,tr.y-u.y);if(d<bd){bd=d;best=tr;}}
     if(best){best.hp-=dt*7;u.inR=1;u.atk=S.t-(S.t%1<.5?0:1);if(Math.random()<.05)S.fx.push({ty:'dust',x:best.x,y:best.y,life:.6,max:.6});
@@ -1680,7 +1702,9 @@ function updEnt(u,dt){
   else if(t){
     const dx=t.x-u.x,dy=t.y-u.y,dd=Math.hypot(dx,dy)||1;
     const g=gap(u,t);
-    if(g<=effRange(u,t)&&!(k.minr&&g<k.minr)){
+    const wait=t===S.hero&&!k.ranged&&HERO.tok&&!HERO.tok.has(u);
+    if(wait){u.ang=Math.atan2(dy,dx);if(g>18)dir=[dx/dd,dy/dd];else if(g<11)dir=[-dx/dd,-dy/dd];}
+    else if(g<=effRange(u,t)&&!(k.minr&&g<k.minr)){
       u.inR=1;u.ang=Math.atan2(dy,dx);
       if(u.cdT<=0){attack(u,t);u.cdT=k.cd*(.9+Math.random()*.2);}
     }else if(!(k.minr&&g<k.minr)){dir=[dx/dd,dy/dd];
@@ -1723,7 +1747,8 @@ function updEnt(u,dt){
     else if(u.back?dd>3:dd>10){u.back=1;dir=[dx/dd,dy/dd];if(dd<(u.bkBest??1e9)-1){u.bkBest=dd;u.bkT=0;}else if((u.bkT=(u.bkT||0)+dt)>(blockedBy(u,dx,dy,u.r*2.4+4)?2.5:.6)&&dd<30&&!u.core){u.ax=u.x;u.ay=u.y;u.back=0;u.bkBest=null;dir=null;}}
     else{u.back=0;u.bkBest=null;}
   }
-  if(!t&&st!=='move'&&(u.yldT||0)>S.t)dir=[u.ydx,u.ydy];
+  if(u===S.hero)dir=heroStep(u,dt);
+  else if(!t&&st!=='move'&&(u.yldT||0)>S.t)dir=[u.ydx,u.ydy];
   if(dir){moveStep(u,dir[0],dir[1],dt);u.mv=1;}else u.mv=0;
   const c=Math.cos(u.ang);if(c>.3)u.f=1;else if(c<-.3)u.f=-1;
   const px=u.x,py=u.y;
@@ -1741,7 +1766,7 @@ function updEnt(u,dt){
   queryG(grid,u.x,u.y,u.r+7,o=>{
     if(o===u||o.k.build)return;
     const dx=u.x-o.x,dy=u.y-o.y,rr=u.r+o.r,d2=dx*dx+dy*dy;
-    if(d2<rr*rr&&d2>1e-4){const dd=Math.sqrt(d2),um=u.st==='move',om=o.st==='move',w=o.side!==u.side||um===om?.5:um?.15:.85,p=(rr-dd)/dd*w;u.x+=dx*p;u.y+=dy*p;}
+    if(d2<rr*rr&&d2>1e-4){const dd=Math.sqrt(d2),um=u.st==='move'||u===S.hero,om=o.st==='move'||o===S.hero,w=o.side!==u.side||um===om?.5:um?.15:.85,p=(rr-dd)/dd*w;u.x+=dx*p;u.y+=dy*p;}
   });
   u.x=clamp(u.x,3,W-3);u.y=clamp(u.y,3,H-3);
   if(!passU(u,u.x,u.y)&&passU(u,px,py)){u.x=px;u.y=py;}
@@ -1789,6 +1814,7 @@ function step(dt){
     const p=S.proj[i];p.t+=dt;
     if(p.t>=p.T){const g=p.tg;if(g.hp>0&&Math.hypot(g.x-p.tx,g.y-p.ty+3)<g.r+(g.k.hw||0)+8)hit(g,p.d,p.pin,p.src);if(p.stone){S.fx.push({ty:'dust',x:p.tx,y:p.ty,life:.9,max:.9,big:1});if(nearCam(p.tx,p.ty))SFX.thud();}S.proj.splice(i,1);}
   }
+  if(S.hero&&S.hero.hp<=0&&!S.over){S.hero.hp=1;heroHurt(S.hero,0);}// whatever hit him, he is wounded, not killed
   let dead=false;
   for(const e of S.ents)if(e.hp<=0){dead=true;
     if(e.cargo&&e.cargo.length){if(e.side===0)S.losses+=e.cargo.length;else S.kills+=e.cargo.length;e.cargo=[];if(e.side===0)toast(TT('船が沈んだ… 乗っていた兵も失われた','A ship went down, with the troops aboard'));}
@@ -1920,9 +1946,69 @@ function setGenCmd(gs,cmd){
     if(cmd==='hold'){g.st='hold';g.ax=g.x;g.ay=g.y;}}
   return tot;
 }
+/* ---------- 武将モード: you are one general, seen over his shoulder ----------
+   The player moves him with a stick and swings with a button; his 近衛 (guard) follow in a ring round him.
+   Enemies take turns: only HERO_TOK of the men round him close in and strike at once (the rest hold a few paces off).
+   He cannot be killed outright: at the end of his strength he is badly wounded (深手) and must reach your HQ
+   within HERO_WT seconds to be tended, or the battle is lost. At the HQ he heals. */
+const HERO={on:false,mx:0,my:0,yaw:0,pitch:.3,atkQ:0,combo:0,comboT:-9,wound:0,wT:0,guardN:100,tok:null,tokT:0,kills:0},HERO_TOK=4,HERO_WT=90;
+function heroFwd(){return[-Math.sin(HERO.yaw),-Math.cos(HERO.yaw)];}
+function heroStep(u,dt){const H=HERO,hq=HQP[0],atHQ=Math.hypot(u.x-hq.x,u.y-hq.y)<170;
+  u.st='hero';u.tg=null;
+  if(atHQ&&u.hp<u.maxhp){u.hp=Math.min(u.maxhp,u.hp+u.maxhp*.07*dt);if(H.wound&&u.hp>u.maxhp*.6){H.wound=0;toast(TT('手当てが済んだ！ 再び出陣できる','Your wounds are tended - back into the fight!'));}}
+  if(H.wound&&!atHQ&&!S.over&&(H.wT-=dt)<=0){toast(TT('武将が深手のまま本陣に戻れなかった…','Your general could not reach the HQ in time...'));endGame(false);return null;}
+  if((H.tokT-=dt)<=0){H.tokT=.3;const c=[];queryG(gridS[1],u.x,u.y,70,o=>{if(!o.k.build&&!o.k.ship&&o.hp>0&&o.tg===u&&!o.k.ranged)c.push([Math.hypot(o.x-u.x,o.y-u.y),o]);});
+    c.sort((a,b)=>a[0]-b[0]);H.tok=new Set(c.slice(0,HERO_TOK).map(x=>x[1]));}
+  if(H.atkQ&&u.cdT<=0){H.atkQ=0;heroSwing(u);}
+  // speed builds up: on foot almost at once, a horse over a couple of seconds (walk, trot, then gallop) and slows the same way.
+  // Held at full speed for a while, the horse lengthens into a full gallop (up to 1.3x).
+  const m=Math.min(1,Math.hypot(H.mx,H.my)),ride=!u.foot,want=m<.12?0:m;
+  H.v=(H.v||0)+clamp(want-(H.v||0),-(ride?1.1:4)*dt,(ride?.42:3.5)*dt);
+  H.full=want>.9&&H.v>.9?(H.full||0)+dt:Math.max(0,(H.full||0)-dt*2);
+  if(!want&&H.v<.03){u.hsp=1;H.v=0;return null;}
+  const f=heroFwd(),mv=m<.12?(H.dir||f):[f[0]*(-H.my)-f[1]*H.mx,f[1]*(-H.my)+f[0]*H.mx],L=Math.hypot(mv[0],mv[1])||1,d=[mv[0]/L,mv[1]/L];H.dir=d;
+  u.hsp=H.v*(ride?1+.3*clamp(H.full/1.5,0,1):1)*(H.wound?.7:1);if(S.t-H.comboT<.35)u.hsp*=ride?.75:.35;// a swing slows you for a moment
+  // mounted at speed with the enemy ahead: the charge - the weapon comes down level and whoever stands in the way is ridden down.
+  // At speed with nobody ahead it is just a ride: the weapon stays up.
+  if(ride&&H.v>.75){let foe=false;const hit=[];queryG(gridS[1],u.x,u.y,120,o=>{if(o.k.build||o.k.ship||o.hp<=0)return;const ox=o.x-u.x,oy=o.y-u.y,od=Math.hypot(ox,oy)||1;
+      if((ox*d[0]+oy*d[1])/od<.7)return;foe=true;if(od-o.r<u.r+5&&S.t-(o.trT||-9)>.8)hit.push([o,ox/od,oy/od]);});
+    if(foe){u.chargeT=Math.max(u.chargeT||0,.4);for(const[o,nx,ny]of hit){o.trT=S.t;o.hp-=(26+30*H.v)*(H.wound?.5:1)*(o.k.gen?.4:1);o.hT=S.t;o.hid=u.id;o.hx=-nx;o.hy=-ny;
+      const px=o.x+nx*10,py=o.y+ny*10;if(passable(px,py)){o.x=px;o.y=py;}o.cdT=Math.max(o.cdT,1);o.tg=u;if(o.hp<=0)H.kills++;}if(hit.length)SFX.thud();}}
+  return d;}
+function heroSwing(u){const H=HERO,f=heroFwd();u.ang=Math.atan2(f[1],f[0]);
+  H.combo=S.t-H.comboT<1.1?(H.combo+1)%4:0;H.comboT=S.t;const fin=H.combo===3;// the fourth blow of a run is a wide sweep that throws men back
+  u.atk=S.t;u.cdT=fin?.8:.4;u.atkV=H.combo;
+  const R=(u.foot?17:21)+(fin?7:0),cosA=fin?-1:Math.cos(75*Math.PI/180);let n=0;
+  queryG(gridS[1],u.x,u.y,R+14,o=>{if(o.k.build||o.k.ship||o.hp<=0)return;const dx=o.x-u.x,dy=o.y-u.y,d=Math.hypot(dx,dy)||1;
+    if(d-o.r>R||(dx*f[0]+dy*f[1])/d<cosA)return;
+    o.hp-=(fin?62:40)*(H.wound?.5:1)*(o.k.gen?.4:1);o.hx=-dx/d;o.hy=-dy/d;o.hT=S.t;o.hid=u.id;
+    const kb=fin?16:5,nx=o.x+dx/d*kb,ny=o.y+dy/d*kb;if(passable(nx,ny)){o.x=nx;o.y=ny;}
+    o.cdT=Math.max(o.cdT,fin?1.3:.6);o.tg=u;n++;if(o.hp<=0)H.kills++;});
+  if(n){SFX.clash();if(fin)SFX.thud();}if(fin)S.fx.push({ty:'ring',x:u.x,y:u.y,life:.5,max:.5,big:1});}
+function heroHurt(t,d){const H=HERO;d*=(t.foot?.5:.42)*(1-.05*S.shr[0]);
+  if(t.hp-d>1){t.hp-=d;return;}t.hp=1;
+  if(!H.wound){H.wound=1;H.wT=HERO_WT;SFX.horn();toast(TT(`深手を負った！ ${HERO_WT}秒以内に本陣へ戻って手当てを`,`Badly wounded! Get back to your HQ within ${HERO_WT}s`));}}
+// the guard: the nearest of your men (or those you picked) form a ring round the general and follow him
+function heroGuard(g,n,list){for(const u of S.ents)if(u.lord===g){u.lord=null;if(u.st==='gen'){u.st='hold';u.ax=u.x;u.ay=u.y;}}
+  const c=(list||S.ents.filter(u=>u.side===0&&!u.k.build&&!u.k.ship&&!u.k.gen&&u.hp>0&&!u.boarded&&!u.k.ninja&&!u.k.siege))
+    .map(u=>[Math.hypot(u.x-g.x,u.y-g.y),u]).sort((a,b)=>a[0]-b[0]).slice(0,n);
+  c.forEach(([,u],i)=>{const ring=Math.floor(Math.sqrt(i/6)),a=i*2.39996,r=16+ring*11;u.lord=g;u.gox=Math.cos(a)*r;u.goy=Math.sin(a)*r;u.st='gen';u.tg=null;});
+  g.cmd='atk';g.ret0=c.length;return c.length;}
+function heroPick(){let g=S.sel.find(e=>e.k.gen&&e.side===0&&e.hp>0)||S.hero&&S.hero.hp>0&&S.hero||S.ents.find(e=>e.k.gen&&e.side===0&&e.hp>0);
+  if(!g){const h=HQP[0];let p=[h.x,h.y-60];for(let r=0;r<200&&!passable(p[0],p[1]);r+=6){const a=r*.7;p=[h.x+Math.cos(a)*r,h.y-60+Math.sin(a)*r];}g=mk(0,'gen',p[0],p[1]);toast(TT('本陣から武将が出陣！','Your general rides out from the HQ!'));}
+  return g;}
+function heroEnter(){if(!S||S.phase!=='battle'||S.over){toast(TT('武将で戦えるのは開戦後です','You can fight as the general once the battle starts'));return;}
+  if(!R3.on()){toast(TT('武将モードは3D表示のときに使えます','The general mode needs the 3D view'));return;}
+  const g=heroPick(),first=S.hero!==g;S.hero=g;g.st='hero';g.userMove=0;
+  if(first){HERO.kills=0;HERO.wound=0;heroGuard(g,HERO.guardN);const P=HQP[1];HERO.yaw=Math.atan2(-(P.x-g.x),-(P.y-g.y));HERO.pitch=.3;}
+  S.halt=0;S.sel=[];HERO.on=true;heroUI(true);R3.hiTex(true);}
+function heroLeave(){HERO.on=false;HERO.mx=HERO.my=0;S.halt=1;R3.hiTex(false);heroUI(false);if(S&&S.hero){cam.x=S.hero.x;cam.y=S.hero.y;}CKEY='';
+  toast(TT('一時停止中：指示を出したら「武将に戻る」','Paused: give your orders, then "Back to the general"'));}
+function heroMount(){const g=S&&S.hero;if(!g)return;g.foot=!g.foot;HERO.v=0;HERO.full=0;g.k=g.foot?KGF:K.gen;g.r=g.k.r;SFX.click();
+  toast(g.foot?TT('馬を降りた','You dismount'):TT('馬に乗った','You mount up'));}
 function updGenerals(dt){
   for(const g of S.ents){
-    if(!g.k.gen||g.hp<=0||g.side!==0)continue;
+    if(!g.k.gen||g.hp<=0||g.side!==0||g===S.hero)continue;
     g.aiT=(g.aiT||0)-dt;if(g.aiT>0)continue;g.aiT=.6;
     const R=retinue(g);g.retN=R.length;
     // soldiers newly deployed right beside the general join him
@@ -2133,7 +2219,7 @@ function markBuilding(e,on){
 
 /* ---------- mid-battle save: a long 天下布武 can be closed and resumed ---------- */
 const MIDKEY=LSP+'yaji-v3-mid';
-const EF=['sm','dm','id','side','kind','x','y','hp','maxhp','m','st','ax','ay','gx','gy','sq','guard','then','trap','full','n','seen','chargeT','gox','goy','cmd','ret0','f','vet','army'];
+const EF=['blk','sm','dm','id','side','kind','x','y','hp','maxhp','m','st','ax','ay','gx','gy','sq','guard','then','trap','full','n','seen','chargeT','gox','goy','cmd','ret0','f','vet','army'];
 // coastline version: a battle saved on an older map is fitted onto the new coast when it resumes
 const MAPV=2;
 function snapshot(){
@@ -3268,18 +3354,16 @@ function drawFort(f){
 const SQUAD_KANJI={ship:'船',ship2:'関',ship3:'安',ship4:'鉄',gen:'将',sword:'剣',spear:'槍',archer:'弓',cav:'騎',hcav:'弓騎',aka:'赤',ninja:'忍',cannon:'砲',eng:'工'},SQUAD_EN={ship:'Sh',ship2:'S2',ship3:'S3',ship4:'S4',gen:'G',sword:'Sw',spear:'Sp',archer:'Bw',cav:'Hs',hcav:'HA',aka:'Ak',ninja:'Nj',cannon:'Cn',eng:'Sa'};
 function sqMark(k){return(EN()?SQUAD_EN:SQUAD_KANJI)[k];}
 function drawSquadMarkers(vr){
-  const agg=new Map();
-  for(const e of S.ents){if(e.k.build)continue;let a=agg.get(e.sq);if(!a){a={x:0,y:0,n:0,side:e.side,kind:e.kind,sel:0};agg.set(e.sq,a);}a.x+=e.x;a.y+=e.y;a.n++;}
   const selSq=new Set(S.sel.map(e=>e.sq));
   const s=1/cam.z;
-  for(const[id,a]of agg){
-    const wx=a.x/a.n,wy=a.y/a.n;if(wx<vr[0]||wx>vr[2]||wy<vr[1]||wy>vr[3])continue;if(a.side===1&&!visAt(wx,wy))continue;const[x,y]=upr(wx,wy);
-    const w=16*s,h=20*s,p=PAL[a.side];
+  for(const a of blocks()){const id=[...a.sqs].some(q=>selSq.has(q))?[...a.sqs].find(q=>selSq.has(q)):-1;
+    const wx=a.x,wy=a.y;if(wx<vr[0]||wx>vr[2]||wy<vr[1]||wy>vr[3])continue;if(a.side===1&&!visAt(wx,wy))continue;const[x,y]=upr(wx,wy);
+    const g=clamp(Math.sqrt(a.n/30),1,1.7),w=16*s*g,h=20*s*g,p=PAL[a.side];
     ctx.fillStyle='rgba(0,0,0,.35)';ctx.fillRect(x-w/2+1.5*s,y-h+1.5*s,w,h);
     ctx.fillStyle=selSq.has(id)?'#ffffff':a.kind==='aka'?'#d8261a':COL[a.side];ctx.fillRect(x-w/2,y-h,w,h);
     ctx.strokeStyle='rgba(10,8,6,.8)';ctx.lineWidth=1*s;ctx.strokeRect(x-w/2,y-h,w,h);
-    ctx.fillStyle=selSq.has(id)?'#1a1408':a.side===0&&a.kind!=='aka'?flagC().txt:'#fff';ctx.font=`800 ${12*s}px "Shippori Mincho B1",serif`;ctx.textAlign='center';ctx.fillText(sqMark(a.kind),x,y-h+13*s);
-    ctx.font=`700 ${8*s}px "Zen Kaku Gothic New",sans-serif`;ctx.fillStyle='rgba(255,255,255,.9)';ctx.fillText(a.n,x,y-h+19*s);
+    ctx.fillStyle=selSq.has(id)?'#1a1408':a.side===0&&a.kind!=='aka'?flagC().txt:'#fff';ctx.font=`800 ${12*s*g}px "Shippori Mincho B1",serif`;ctx.textAlign='center';ctx.fillText(sqMark(a.kind),x,y-h+13*s*g);
+    ctx.font=`700 ${8*s*g}px "Zen Kaku Gothic New",sans-serif`;ctx.fillStyle='rgba(255,255,255,.9)';ctx.fillText(a.n,x,y-h+19*s*g);
     ctx.strokeStyle='#2a2119';ctx.lineWidth=1.2*s;ctx.beginPath();ctx.moveTo(x-w/2,y-h);ctx.lineTo(x-w/2,y+4*s);ctx.stroke();
   }
 }
@@ -4884,10 +4968,11 @@ void main(){vec2 q=vW.xz*.45;float a=vn(q+uT*.35)-vn(q*1.7-uT*.25),b=vn(q.yx+uT*
   WPROG.u={};const nU=gl.getProgramParameter(WPROG,gl.ACTIVE_UNIFORMS);for(let i=0;i<nU;i++){const inf=gl.getActiveUniform(WPROG,i);WPROG.u[inf.name]=gl.getUniformLocation(WPROG,inf.name);}}
 /* ---------- soldiers that follow the 2D ones ---------- */
 const VK={sword:{reach:1.5,r:.38},spear:{reach:2.6,r:.38},archer:{reach:1.3,ranged:1,r:.38},cav:{reach:1.9,horse:1,charge:1,r:.85},hcav:{reach:1.9,horse:1,ranged:1,r:.85},
-  aka:{reach:2.6,horse:1,charge:1,r:.85},gen:{reach:2,horse:1,charge:1,r:.85},ninja:{reach:1.2,r:.36},eng:{reach:1.4,r:.38}};
+  aka:{reach:2.6,horse:1,charge:1,r:.85},gen:{reach:2,horse:1,charge:1,r:.85},ninja:{reach:1.2,r:.36},eng:{reach:1.4,r:.38},
+  hero:{reach:2.6,horse:1,charge:1,r:.85},heroF:{reach:1.5,r:.38}};// 武将モードの主人公: the 赤備 rider / the samurai archer's body with a sword, in his own colours (hero3d.js)
 const PUP=new Map();let DEAD=[];
 const SHOOT={dur:1.45,hitAt:.72};
-function newPup(e){const kind=VK[e.kind]?e.kind:'sword',k=VK[kind],side=e.side;
+function newPup(e){const kind=e===S.hero?(e.foot?'heroF':'hero'):e.foot?'sword':VK[e.kind]?e.kind:'sword',k=VK[kind],side=e.side;
   const u={id:e.id,e,kind,k,side,vet:!!e.vet,style:side===1?(S.eStyle||''):'',x:toX(e.x),z:toZ(e.y),y:heightPx(e.x,e.y),vx:0,vz:0,yaw:Math.atan2(Math.cos(e.ang),Math.sin(e.ang)),yv:0,
     spd:0,alive:true,hp:1,hitT:-9,lastHT:e.hT||-9,lastAtk:e.atk||-9,act:null,tg:null,gait:Math.random()*6,hgait:Math.random()*6,breath:Math.random()*6,deadT:0,spr:{},posed:0,
     W:[],B:new Float32Array(32*16),HW:k.horse?[]:null,HB:k.horse?new Float32Array(32*16):null};
@@ -4897,6 +4982,7 @@ function tgOf(e){const t=e.tg;if(!t||t.hp<=0)return null;const p=PUP.get(t.id);i
 function gapTo(u,t){return Math.hypot(t.x-u.x,t.z-u.z)-u.k.r-(t.k?t.k.r:t.r||.5);}
 function aimPt(u,t){return[t.x,t.z];}
 function startAct(u,type,t0){const k=u.k;let a;
+  if(u.e===S.hero&&type!=='shoot'){const c=u.e.atkV||0;a={type:'cut',t:0,dur:c===3?.85:.55,hitAt:c===3?.55:.5,v:[1,2,0,3][c]};a.t=clamp(t0,0,a.dur*a.hitAt);u.act=a;return;}
   if(type==='shoot')a={type,t:t0,dur:k.horse?SHOOT.dur*.9:SHOOT.dur,hitAt:SHOOT.hitAt};
   else if(u.kind==='spear')a={type:'thrust',t:0,dur:.9,hitAt:.52};
   else if(u.kind==='aka'){a=Math.random()<.5?{type:'cut',t:0,dur:1.05,hitAt:.55,v:Math.random()<.5?1:-1}:{type:'thrust',t:0,dur:.9,hitAt:.52};}
@@ -4923,7 +5009,7 @@ function syncPup(u,e,dt){
 function killPup(u){u.alive=false;u.deadT=0;u.act=null;u.dtype=Math.random()<.5?0:1;u.fallSide=Math.random()<.5?-1:1;u.armA=[Math.random(),Math.random(),Math.random(),Math.random()];DEAD.push(u);}
 let LASTS=null;
 function updatePups(dt){if(!S)return;if(S!==LASTS){LASTS=S;PUP.clear();DEAD=[];RUINS=[];BLDS.clear();FXL=[];TRV=-1;}const seen=new Set();
-  for(const e of S.ents){if(e.k.build||e.k.ship||e.kind==='cannon')continue;let u=PUP.get(e.id);if(!u||u.e!==e){u=newPup(e);PUP.set(e.id,u);}seen.add(e.id);syncPup(u,e,dt);}
+  for(const e of S.ents){if(e.k.build||e.k.ship||e.kind==='cannon')continue;let u=PUP.get(e.id);if(!u||u.e!==e||u.foot!==!!e.foot||u.hero!==(e===S.hero)){u=newPup(e);u.foot=!!e.foot;u.hero=e===S.hero;PUP.set(e.id,u);}seen.add(e.id);syncPup(u,e,dt);}
   for(const[id,u]of PUP){if(seen.has(id))continue;PUP.delete(id);if(u.e.boarded||u.e.hp>0)continue;killPup(u);}
   for(const u of DEAD)u.deadT+=dt;
   DEAD=DEAD.filter(u=>u.deadT<34);if(DEAD.length>500)DEAD.splice(0,DEAD.length-500);}
@@ -4987,9 +5073,14 @@ function camTarget(){return[toX(cam.x),heightPx(cam.x,cam.y)+1,toZ(cam.y)];}
 function camDist(){return(VIEW.h/2)*KS/(cam.z*Math.tan(25*Math.PI/180));}
 function baseYaw(){return ROT?Math.PI/2:0;}
 let CKEY='';
-function camUpdate(){const key=cam.x+','+cam.y+','+cam.z+','+C3.yaw+','+C3.pitch+','+sw+','+sh+','+ROT+','+(HG?HG.length:0);if(key===CKEY)return;CKEY=key;VIEW.w=sw;VIEW.h=sh;const t=camTarget(),d=camDist(),yaw=C3.yaw+baseYaw(),p=C3.pitch,cp=Math.cos(p);
+function camUpdate(){if(HERO.on&&S&&S.hero&&S.hero.hp>0)return heroCam();const key=cam.x+','+cam.y+','+cam.z+','+C3.yaw+','+C3.pitch+','+sw+','+sh+','+ROT+','+(HG?HG.length:0);if(key===CKEY)return;CKEY=key;VIEW.w=sw;VIEW.h=sh;const t=camTarget(),d=camDist(),yaw=C3.yaw+baseYaw(),p=C3.pitch,cp=Math.cos(p);
   const e=[t[0]+Math.sin(yaw)*cp*d,t[1]+Math.sin(p)*d,t[2]+Math.cos(yaw)*cp*d];const gh=heightAt(e[0],e[2])+1.5;if(e[1]<gh)e[1]=gh;VIEW.eye=e;
   M4.persp(VIEW.prj,50*Math.PI/180,VIEW.w/VIEW.h,.3,Math.max(1500,d*6));M4.lookAt(VIEW.view,e,t,[0,1,0]);M4.mul(VIEW.vp,VIEW.prj,VIEW.view);M4.inv(VIEW.ivp,VIEW.vp);}
+function heroCam(){const e=S.hero,H=HERO;cam.x=e.x;cam.y=e.y;CKEY='';VIEW.w=sw;VIEW.h=sh;
+  const ride=!e.foot,X=toX(e.x),Z=toZ(e.y),Y=heightPx(e.x,e.y)+(ride?2.5:1.65),d=ride?5.6:4.4,yaw=H.yaw,p=H.pitch,cp=Math.cos(p),so=.75*Math.min(1,sw/sh/1.3),sx=Math.cos(yaw)*so,sz=-Math.sin(yaw)*so;// a little to the right: over the shoulder
+  const t=[X+sx-Math.sin(yaw)*2,Y,Z+sz-Math.cos(yaw)*2],eye=[X+sx+Math.sin(yaw)*cp*d,Y+Math.sin(p)*d,Z+sz+Math.cos(yaw)*cp*d];
+  const gh=heightAt(eye[0],eye[2])+.6;if(eye[1]<gh)eye[1]=gh;VIEW.eye=eye;
+  M4.persp(VIEW.prj,58*Math.PI/180,VIEW.w/VIEW.h,.15,900);M4.lookAt(VIEW.view,eye,t,[0,1,0]);M4.mul(VIEW.vp,VIEW.prj,VIEW.view);M4.inv(VIEW.ivp,VIEW.vp);}
 function ray(px,py){const nx=px/VIEW.w*2-1,ny=1-py/VIEW.h*2,M=VIEW.ivp;
   const P=(z)=>{const x=M[0]*nx+M[4]*ny+M[8]*z+M[12],y=M[1]*nx+M[5]*ny+M[9]*z+M[13],zz=M[2]*nx+M[6]*ny+M[10]*z+M[14],w=M[3]*nx+M[7]*ny+M[11]*z+M[15];return[x/w,y/w,zz/w];};
   const A=P(-1),B=P(1);return[A,V.norm(V.sub(B,A))];}
@@ -5159,8 +5250,13 @@ function wMap(o,a,f){const sd=[a[1]*f[2]-a[2]*f[1],a[2]*f[0]-a[0]*f[2],a[0]*f[1]
     n:q=>{const v=[a[0]*q[0]+f[0]*q[1]+sd[0]*q[2],a[1]*q[0]+f[1]*q[1]+sd[1]*q[2],a[2]*q[0]+f[2]*q[1]+sd[2]*q[2]],l=Math.hypot(...v)||1;return v.map(x=>x/l);}};}
 // which units get a drawn weapon: foot (in the weapon bone frame: tip +y, front +z) and mounted (along the pole)
 const FOOTW={spear:(sw,ln,cy)=>[wShaft(cy,-1.18,.62,.015,WCOL.shaftB,[-.6,.1,.5],WCOL.steelD),wYari(sw,cy,.64,.3)],
-  archer:(sw,ln,cy)=>[wYumi(sw,cy,-.66,1.32,.92)]};
+  archer:(sw,ln,cy)=>[wYumi(sw,cy,-.66,1.32,.92)],
+  // the hero on foot: a katana - black-wrapped grip, gold guard, a curved blade (edge to the front, curving back)
+  heroF:(sw,ln,cy)=>{cy(-.27,-.01,.017,WCOL.shaftK,.4);cy(-.012,.008,.045,WCOL.gold,.7,10);const P=[],rx=[],ry=[];
+    for(let i=0;i<=12;i++){const t=i/12,w=.016*(t>.9?Math.max(.08,(1-t)/.1):1-.25*t);P.push([.008+.74*t,-.045*t*t+w*.3,0]);rx.push(w);ry.push(.0045*(1-t*.5));}
+    sw(P,rx,ry,()=>WCOL.steel,.95,6);return[];}};
 const MOUNTW={cav:{lo:.78,top:2.62,f:(sw,ln,cy,h0,h1)=>[wShaft(cy,h0,h1,.016,WCOL.shaftB,[h1-.9,h1-.45,h1-.05],WCOL.gold),wYari(sw,cy,h1+.02,.34)]},
+  get hero(){return MOUNTW.aka;},
   aka:{lo:.92,top:2.42,f:(sw,ln,cy,h0,h1)=>[wShaft(cy,h0,h1,.017,WCOL.shaftK,[h1-.75,h1-.4,h1-.1],WCOL.gold),cy(h1-.32,h1-.2,.0185,WCOL.red,.4),wNagi(sw,cy,h1+.02,.6)]}};
 // keep only the triangles that pass ok(bones of its 3 corners, heights)
 function triKeep(f,ok){const n=f.length/VS/3,o=new Float32Array(f.length);let m=0;const B=[0,0,0],Y=[0,0,0];
@@ -5212,7 +5308,7 @@ function mountRig(A){if(A.__rig)return;A.__rig=1;const B=A.bones,ix=n=>B.indexOf
         const t=V.dot(V.sub(P,pv(c)),axis(c));if(name===c&&t>=r||name===a&&t<=-r)continue;best=[ix(c),ix(a),sm(t,r)];bd=d;}
       if(best){bw[v*3]=best[0];bw[v*3+1]=best[1];bw[v*3+2]=Math.round(255*best[2]);}}
     L.bw=u8b64(bw);}}
-function buildFoot(){const A=window.FOOT3D;if(!A||!gl)return;const out={};let wait=0;
+function buildFoot(){const A=window.FOOT3D;if(!A||!gl)return;const out={};let wait=0;if(A.archer&&!A.heroF)A.heroF=A.archer;// the hero on foot shares the archer's body
   for(const kind in A){const e=A[kind],lo=e.lo,hi=e.hi,FW=FOOTW[kind];footRig(e);
     // a drawn weapon in place of the model's own (it sits in the weapon bone's frame directly: no Cw, grip at the origin)
     const ok=FW?(B=>!B.includes(16)&&rigTriOK(B)):rigTriOK,ex=FW?wpnMesh(FW,wMap([0,0,0],[0,1,0],[0,0,1]),16):null,ml=(L,ck)=>meshOfLod(L,lo,hi,ck,null,ok,ex);
@@ -5241,7 +5337,7 @@ let AKAM=null,AKALOAD=false;const AKAT0=Date.now(),AKAFAIL=()=>Date.now()-AKAT0>
 function loadAka(){if(AKALOAD)return;AKALOAD=true;const go=()=>{try{buildAka();}catch(e){console.error(e);AKAM=null;}};
   loadModel('mount3d.js','MOUNT3D',go);}
 function b64u8(s){const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
-function buildAka(){const MA=window.MOUNT3D;if(!MA||!gl)return;const res={};let wait=0;for(const kind in MA)buildMount(MA[kind],kind,res,()=>{if(--wait===0){AKAM=res;setTimeout(()=>freeSrc('MOUNT3D'),3000);}},()=>wait++);}
+function buildAka(){const MA=window.MOUNT3D;if(!MA||!gl)return;const res={};let wait=0;if(MA.aka&&!MA.hero)MA.hero=MA.aka;/* the mounted hero shares the 赤備 rider */for(const kind in MA)buildMount(MA[kind],kind,res,()=>{if(--wait===0){AKAM=res;setTimeout(()=>freeSrc('MOUNT3D'),3000);}},()=>wait++);}
 function buildMount(A,kind,res,done,inc){mountRig(A);const lo=A.lo,hi=A.hi;inc();
   // the tail hangs from one bone in the model: split it into three (root, middle, end) so it can stream out behind at a run
   const nb0=A.bones.length,T2=nb0,T3b=nb0+1,tp=A.piv.tail,TY=[tp[1],tp[1]-.34,tp[1]-.72];
@@ -5424,7 +5520,7 @@ function drawFx(){let i=0;const A=FXA,lim=A.length/10-12;
   if(mode==='place'&&(sel==='tower'||sel==='fence'||sel==='pit')&&S.phase!=='build')for(const e of S.ents)if(e.side===0&&!e.k.build&&e.y<PZ&&e.y>EZ-BUILD_R)disc(toX(e.x),toZ(e.y),BUILD_R*.6*KS,[.35,.55,1,.12]);
   for(const u of PUP.values()){if(!u.vis||!u.alive||i>=lim)continue;const c=u.side?ec:u.vet?vc:ac;if(u.dot){disc(u.x,u.z,u.k.horse?1.6:1.1,[c[0],c[1],c[2],.95]);continue;}const r=u.k.horse?1.15:.6;disc(u.x,u.z,r,[c[0],c[1],c[2],.45]);}
   if(S.sel.length)for(const e of S.sel){if(i>=lim)break;const X=toX(e.x),Z=toZ(e.y);ring(X,Z,(e.k.horse?1.25:.7)+(e.k.ship?3:0),.08,[1,.86,.35,.95],12);
-    if(e.k.gen)ring(X,Z,GEN_R*KS,.15,[1,.85,.4,.6],48);}
+    if(e.k.gen&&!(HERO.on&&e===S.hero))ring(X,Z,GEN_R*KS,.15,[1,.85,.4,.6],48);}
   for(const e of S.ents)if(e.side===0&&e.st==='move'&&i<lim){ring(toX(e.ax),toZ(e.ay),.35,.07,[1,.82,.3,.7],8);}
   for(const f of S.flankPts){if(f.side===1&&!visAt(f.x,f.y))continue;const k=.6+.4*Math.sin(T3()*8);ring(toX(f.x),toZ(f.y),30*KS,.12,f.side===1?[1,.77,.24,k]:[1,.35,.24,k],28);}
   for(const f of S.forts)if(Math.abs(f.p)>.01&&Math.abs(f.p)<.999)ring(toX(f.x),toZ(f.y),70*KS,.12,f.p<0?[...ac,.6]:[...ec,.6],40);
@@ -5452,7 +5548,7 @@ function overlay(){ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.h
   const sc=(x,y,l=0)=>toScreen3(x,y,l);ctx.setTransform(dpr,0,0,dpr,0,0);
   // zone borders along the ground
   const line=(y,col)=>{ctx.beginPath();let on=false;for(let x=0;x<=W;x+=W/40){const p=sc(x,y,.1);if(p[0]<-9000){on=false;continue;}on?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]);on=true;}ctx.strokeStyle=col;ctx.lineWidth=1.4;ctx.setLineDash([8,6]);ctx.stroke();ctx.setLineDash([]);};
-  line(PZ,'rgba(255,215,120,.75)');line(EZ,'rgba(140,175,255,.6)');if(EZ0>0)line(EZ0,'rgba(140,175,255,.6)');
+  if(!HERO.on){line(PZ,'rgba(255,215,120,.75)');line(EZ,'rgba(140,175,255,.6)');if(EZ0>0)line(EZ0,'rgba(140,175,255,.6)');}
   if(drag&&drag.type==='lasso'&&drag.pts.length>1){ctx.beginPath();drag.pts.forEach((q,i)=>{const p=sc(q[0],q[1],.1);i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]);});ctx.closePath();
     ctx.fillStyle='rgba(255,210,80,.12)';ctx.fill();ctx.strokeStyle='rgba(255,210,80,.95)';ctx.lineWidth=2;ctx.setLineDash([6,4]);ctx.stroke();ctx.setLineDash([]);}
   // building health
@@ -5466,15 +5562,15 @@ function overlay(){ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.h
   // the 2D game's own upright labels, placed through the 3D camera
   uprightFrame();const vr=viewRect3(40);
   {ctx.setTransform(dpr,0,0,dpr,0,0);ctx.font='700 12px "Zen Kaku Gothic New",sans-serif';ctx.textAlign='left';
-   const lab=(txt,wy,col)=>{let best=null;for(let x=W*.04;x<W;x+=W/30){const p=sc(x,wy,.1);if(p[0]>8&&p[0]<sw-160&&p[1]>20&&p[1]<sh-60){best=p;break;}}if(!best)return;ctx.fillStyle='rgba(0,0,0,.45)';ctx.fillText(txt,best[0]+1,best[1]+15);ctx.fillStyle=col;ctx.fillText(txt,best[0],best[1]+14);};
+   const lab=(txt,wy,col)=>{if(HERO.on)return;let best=null;for(let x=W*.04;x<W;x+=W/30){const p=sc(x,wy,.1);if(p[0]>8&&p[0]<sw-160&&p[1]>20&&p[1]<sh-60){best=p;break;}}if(!best)return;ctx.fillStyle='rgba(0,0,0,.45)';ctx.fillText(txt,best[0]+1,best[1]+15);ctx.fillStyle=col;ctx.fillText(txt,best[0],best[1]+14);};
    lab(TT('自陣 ─ ここに兵を出す','Your camp — deploy troops here'),PZ,'rgba(225,235,255,.92)');lab(TT('敵陣','Enemy camp'),EZ,'rgba(255,225,215,.92)');if(S.kt&&S.phase==='battle'&&campFoe())lab(TT('敵が自陣にいる間はここから','While the enemy is in your camp, troops enter here'),H-KT_REAR,'rgba(255,240,190,.95)');uprightFrame();}
   const strategic=cam.z<.42;
-  if(strategic)drawSquadMarkers(vr);else if(cam.z<.9)drawSquadTags(vr);
+  if(HERO.on){}else if(strategic)drawSquadMarkers(vr);else if(cam.z<.9)drawSquadTags(vr);
   if(S.intel.length)drawIntel(vr);
   ctx.textAlign='center';
-  for(const f of S.flankPts){if(f.side===1&&!visAt(f.x,f.y))continue;const[a,b]=upr(f.x,f.y),fz=Math.max(11,12/cam.z);ctx.font=`800 ${fz}px "Shippori Mincho B1",serif`;ctx.fillStyle='rgba(0,0,0,.6)';const pt=TT('挟','Pincer');ctx.fillText(pt,a+1,b-32+1);ctx.fillStyle=f.side===1?'#ffd25a':'#ff7a5a';ctx.fillText(pt,a,b-32);}
-  for(const g of S.ents){if(!g.k.gen||g.side!==0)continue;const[a,b]=upr(g.x,g.y),fz=Math.max(10,11/cam.z);ctx.font=`800 ${fz}px "Shippori Mincho B1",serif`;const t=(g.cmd==='atk'?TT('攻勢','Attack'):TT('死守','Hold'))+(g.retN?' '+g.retN:'');ctx.fillStyle='rgba(0,0,0,.6)';ctx.fillText(t,a+1,b-44+1);ctx.fillStyle=g.cmd==='atk'?'#ff9a6a':'#ffe39a';ctx.fillText(t,a,b-44);}
-  if(S.armyL&&S.armyL.length){const fz=Math.max(10,12/cam.z);ctx.font=`800 ${fz}px "Shippori Mincho B1",serif`;
+  for(const f of HERO.on?[]:S.flankPts){if(f.side===1&&!visAt(f.x,f.y))continue;const[a,b]=upr(f.x,f.y),fz=Math.max(11,12/cam.z);ctx.font=`800 ${fz}px "Shippori Mincho B1",serif`;ctx.fillStyle='rgba(0,0,0,.6)';const pt=TT('挟','Pincer');ctx.fillText(pt,a+1,b-32+1);ctx.fillStyle=f.side===1?'#ffd25a':'#ff7a5a';ctx.fillText(pt,a,b-32);}
+  for(const g of S.ents){if(!g.k.gen||g.side!==0||HERO.on)continue;const[a,b]=upr(g.x,g.y),fz=Math.max(10,11/cam.z);ctx.font=`800 ${fz}px "Shippori Mincho B1",serif`;const t=(g.cmd==='atk'?TT('攻勢','Attack'):TT('死守','Hold'))+(g.retN?' '+g.retN:'');ctx.fillStyle='rgba(0,0,0,.6)';ctx.fillText(t,a+1,b-44+1);ctx.fillStyle=g.cmd==='atk'?'#ff9a6a':'#ffe39a';ctx.fillText(t,a,b-44);}
+  if(!HERO.on&&S.armyL&&S.armyL.length){const fz=Math.max(10,12/cam.z);ctx.font=`800 ${fz}px "Shippori Mincho B1",serif`;
     for(const a of S.armyL){const[x,y]=upr(a.x,a.y),t=armyLabel(a.nm)+' '+a.n,w=ctx.measureText(t).width+fz*.9,yy=y-fz*3.2;ctx.fillStyle='rgba(28,22,12,.72)';ctx.fillRect(x-w/2,yy-fz*1.05,w,fz*1.45);ctx.fillStyle=VETC;ctx.fillRect(x-w/2,yy-fz*1.05,fz*.22,fz*1.45);ctx.fillStyle='#f6e7bd';ctx.fillText(t,x,yy);}}
   if(S.t-(S.armyT??-9)>.5){S.armyT=S.t;const m=new Map();for(const e of S.ents){if(!e.vet||e.hp<=0||e.side!==0)continue;const k=e.army||'';let a=m.get(k);if(!a){a={x:0,y:0,n:0};m.set(k,a);}a.x+=e.x;a.y+=e.y;a.n++;}
     S.armyL=[...m].filter(([k,a])=>k&&a.n>=3).map(([k,a])=>({nm:k,x:a.x/a.n,y:a.y/a.n,n:a.n}));}
@@ -5488,7 +5584,7 @@ function render3(){R3PROF.last=R3PROF.cur||0;R3PROF.cur=0;R3PROF.lastld=R3PROF.l
   const now=performance.now()/1000,dt=Math.min(.1,lastT?now-lastT:0);lastT=now;FDT=dt;FRAME++;
   if(!S||!OV){cv3.style.visibility='hidden';ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#0d100f';ctx.fillRect(0,0,cv.width,cv.height);return;}
   cv3.style.visibility='visible';
-  const d=Math.min(window.devicePixelRatio||1,[1,1.5,2][QUAL]);const pw=Math.round(sw*d),ph=Math.round(sh*d);if(cv3.width!==pw||cv3.height!==ph){cv3.width=pw;cv3.height=ph;}
+  const d=Math.min(window.devicePixelRatio||1,HERO.on&&QUAL?2:[1,1.5,2][QUAL]);const pw=Math.round(sw*d),ph=Math.round(sh*d);if(cv3.width!==pw||cv3.height!==ph){cv3.width=pw;cv3.height=ph;}
   if(WKEY!==WORLD)buildWorld();if(atlasKey()!==ATLKEY)rebuildAtlas();
   C3.pitch+=(C3.tp-C3.pitch)*Math.min(1,dt*6);C3.yaw+=angDiff(C3.yaw,C3.tyaw)*Math.min(1,dt*6);
   camUpdate();
@@ -5572,7 +5668,25 @@ function want(){if(SAVE.gfx3d&&!READY&&!FAILED)init();if(cv3&&!on())cv3.style.vi
   tog2d();}
 // the opening view: your camp filling the lower half, looking toward the enemy
 function home3(){cam.x=HQP[0].x;cam.z=clamp(sw/(Math.min(W,520)*.62),fitZ*.6,ZMAX3);cam.y=clamp(PZ+(H-PZ)*.42,0,H);C3.ti=1;C3.tp=C3.pitch=TILTS[1].p;C3.tyaw=C3.yaw=0;CKEY='';clamp3();}
-return{PROF:R3PROF,on,want,home:home3,render:render3,toWorld:toWorld3,toScreen:(x,y)=>{camUpdate();return toScreen3(x,y,0);},camAt:camAt3,panBy:panBy3,clamp:clamp3,viewRect:viewRect3,ZMAX:ZMAX3,dbg:{FRAMES,PSTAT,R3PROF,footMats,FPAR,get BLDM(){return BLDM;},lod(n){FORCELOD=n;},aka:{akaMats,AKW,get AKAM(){return AKAM}},get FOOTM(){return FOOTM},lib:{poseUnit,buildHuman,buildHorse,HSK,HOSK,HB,HSB,NHB,NHO,VK,M4,V,T3,heightAt,palette,ML,setDetail:d=>{DETAIL=d;},getDetail:()=>DETAIL,HDs:[1,1.75,2.1]},studio:v=>{STUDIO=v;},fsty:v=>{FSTY=v;},C3,PUP,zmax:v=>{ZMAX3=v;},get MESH(){return MESH},PUPMESH}};
+// 武将モード: 1024px textures for the foot soldiers seen up close (tools/hi_tex.py). Only for the kinds on the field,
+// only while the mode is on: leaving it puts the 512px ones back and frees the big ones.
+let HITEX=null,HIBUSY=false;
+let HSKIN=0;
+function heroSkin(){if(HSKIN||!gl)return;HSKIN=1;loadModel('hero3d.js','HERO3D',()=>{const D=window.HERO3D;if(!D)return;
+  const put=()=>{const M=AKAM&&AKAM.hero,F=FOOTM&&FOOTM.heroF;if(!M||!F){setTimeout(put,500);return;}
+    texFrom(D.mount.tex,t=>{M.tex=t;});if(D.mount.tex1)texFrom(D.mount.tex1,t=>{M.tex1=t;});
+    texFrom(D.foot.tex,t=>{F.tex=[t,t];if(F.texLo)F.texLo=[t,t];});if(D.foot.tex1)texFrom(D.foot.tex1,t=>{F.tex1=[t,t];});
+    setTimeout(()=>{window.HERO3D=null;},3000);};put();});}
+function hiTex(want){if(!gl||!FOOTM)return;if(want)heroSkin();
+  if(!want){if(HITEX){for(const[kind,a]of HITEX){const M=FOOTM[kind];if(M&&M.texLo)M.tex=M.texLo;for(const t of a)if(t)gl.deleteTexture(t);}HITEX=null;}return;}
+  if(HIBUSY)return;HIBUSY=true;
+  loadModel('foot3d_hi.js','FOOT3DHI',()=>{HIBUSY=false;const D=window.FOOT3DHI;if(!D||!HERO.on)return;HITEX=HITEX||new Map();
+    const need=new Set();for(const e of S.ents)if(!e.k.build&&!e.k.horse)need.add(e.side===1&&S.eStyle&&FOOTM[S.eStyle+'_'+e.kind]?S.eStyle+'_'+e.kind:e.kind);need.add('sword');
+    for(const kind of need){const M=FOOTM[kind],d=D[kind];if(!M||!d||HITEX.has(kind))continue;const a=[null,null];HITEX.set(kind,a);M.texLo=M.texLo||M.tex.slice();
+      texFrom(d.tex,t=>{a[0]=t;if(HITEX&&HITEX.get(kind)===a)(M.tex=M.tex===M.texLo?M.texLo.slice():M.tex)[0]=t;else gl.deleteTexture(t);});
+      if(d.texE)texFrom(d.texE,t=>{a[1]=t;if(HITEX&&HITEX.get(kind)===a)(M.tex=M.tex===M.texLo?M.texLo.slice():M.tex)[1]=t;else gl.deleteTexture(t);});}
+    setTimeout(()=>{window.FOOT3DHI=null;},4000);});}
+return{PROF:R3PROF,on,want,hiTex,home:home3,render:render3,toWorld:toWorld3,toScreen:(x,y)=>{camUpdate();return toScreen3(x,y,0);},camAt:camAt3,panBy:panBy3,clamp:clamp3,viewRect:viewRect3,ZMAX:ZMAX3,dbg:{FRAMES,PSTAT,R3PROF,footMats,FPAR,get BLDM(){return BLDM;},lod(n){FORCELOD=n;},aka:{akaMats,AKW,get AKAM(){return AKAM}},get FOOTM(){return FOOTM},lib:{poseUnit,buildHuman,buildHorse,HSK,HOSK,HB,HSB,NHB,NHO,VK,M4,V,T3,heightAt,palette,ML,setDetail:d=>{DETAIL=d;},getDetail:()=>DETAIL,HDs:[1,1.75,2.1]},studio:v=>{STUDIO=v;},fsty:v=>{FSTY=v;},C3,PUP,zmax:v=>{ZMAX3=v;},get MESH(){return MESH},PUPMESH}};
 
 })();
 /* ---------- sound: synthesized with WebAudio (no files) ---------- */
@@ -5642,38 +5756,28 @@ const SFX={
   cannon(){if(!AU.ok('cannon',.25))return;const t=AU.ctx.currentTime;tone('sine',90,35,t,.004,.7,.5);noiseHit('lowpass',600,.7,t,.003,.5,.35);noiseHit('bandpass',180,1,t+.02,.01,.3,.5);},
   lose(){if(!AU.ok('lose',1))return;const t=AU.ctx.currentTime;[440,392,311.1,293.7].forEach((f,i)=>pluck(f,t+i*.35,.2,1.2));taiko(.8,t+1.5,AU.sfx);}
 };
-// BGM: 陽音階 (yo scale: D E G A B - the bright scale of folk songs and festival music) instead of the dark 都節.
-// Battle: festival drums (大太鼓 + 締太鼓 ticks), a koto-like bass that keeps going, and 篠笛 phrases that come back
-// so the tune is remembered. Home: slower, koto arpeggios and the same phrases now and then.
-const Music={next:0,beat:0,ph:0,timer:null,
-  // D3 E3 G3 A3 B3 | D4 E4 G4 A4 B4 | D5 E5 G5 A5 B5 | D6
-  Y:[146.83,164.81,196,220,246.94,293.66,329.63,392,440,493.88,587.33,659.26,783.99,880,987.77,1174.66],
-  // phrases of 32 eighths: [step, note, length in eighths]
-  P:[[[0,10,2],[2,11,2],[4,12,4],[8,13,2],[10,12,2],[12,11,4],[16,10,2],[18,11,2],[20,12,2],[22,11,2],[24,10,8]],
-     [[0,13,2],[2,14,2],[4,13,2],[6,12,2],[8,11,4],[12,12,4],[16,13,4],[20,12,2],[22,11,2],[24,10,4],[28,11,4]],
-     [[0,12,1],[1,13,1],[2,14,2],[4,15,4],[8,14,2],[10,13,2],[12,12,4],[16,13,2],[18,12,2],[20,11,2],[22,12,2],[24,13,8]],
-     [[0,11,2],[2,10,2],[4,9,2],[6,10,2],[8,11,4],[12,12,4],[16,11,2],[18,10,2],[20,9,4],[24,8,2],[26,9,2],[28,10,4]]],
-  ORD:[0,1,0,2,3,1,0,2],
+const Music={next:0,beat:0,mi:5,timer:null,
+  scale:[146.83,155.56,196,220,233.08,293.66,311.13,392,440,466.16,587.33],
   start(){if(this.timer)return;this.next=AU.ctx.currentTime+.2;this.timer=setInterval(()=>this.tick(),120);},
   tick(){const c=AU.ctx;if(!c||c.state!=='running')return;
-    const I=S&&S.phase==='battle'&&running,spb=60/(I?112:84)/2;
+    const I=S&&S.phase==='battle'&&running,spb=60/(I?100:72)/2;
     if(this.next<c.currentTime)this.next=c.currentTime+.05;
     while(this.next<c.currentTime+.35){this.play(this.beat,this.next,spb,I);this.next+=spb;this.beat++;}},
-  play(b,t,spb,I){const d=AU.bgm,Y=this.Y,st=b%32,bar=b%16;
-    if(st===0){this.ph=(this.ph+1)%(this.ORD.length*2);this.cur=this.ph%2===0||I?this.P[this.ORD[(this.ph>>1)%this.ORD.length]]:null;}// home: a phrase every other time
+  play(b,t,spb,I){const d=AU.bgm,bar=b%16;
     if(I){
       if(bar===0||bar===8)taiko(1,t,d);
       if(bar===3||bar===6||bar===11||bar===14)taiko(.5,t,d);
       if(bar===4||bar===12)kaRim(1,t,d);
-      if(bar%2===1)kaRim(.35,t,d);// 締太鼓: the light ticks that make it go
       if(bar===15&&Math.random()<.5)taiko(.45,t,d);
-      const bs=[0,-1,3,0,2,-1,3,-1,0,-1,3,0,2,-1,4,3][bar];if(bs>=0)pluck(Y[bs],t,.05,.32,d);// koto bass: D A, D G A
     }else{
-      if(bar===0)taiko(.45,t,d);
-      if(bar===10&&Math.random()<.5)taiko(.25,t,d);
-      if(bar%4===0)pluck(Y[[5,8,10,11][(bar>>2)&3]],t,.045,1.1,d);// koto arpeggio D A D E
+      if(bar===0)taiko(.5,t,d);
+      if(bar===10&&Math.random()<.5)taiko(.3,t,d);
+      if(bar===0||bar===6)pluck(this.scale[[0,2,3][Math.random()*3|0]],t,.07,1.4,d);
     }
-    if(this.cur)for(const n of this.cur)if(n[0]===st)flute(Y[n[1]],t,spb*n[2]*.95,I?.07:.055,d);
+    if(bar%4===0&&Math.random()<(I?.6:.45)){
+      this.mi=clamp(this.mi+[-2,-1,-1,1,1,2,0][Math.random()*7|0],2,this.scale.length-1);
+      flute(this.scale[this.mi],t,spb*(Math.random()<.5?4:6),I?.075:.065,d);
+    }
   }
 };
 document.addEventListener('visibilitychange',()=>{
@@ -6436,7 +6540,8 @@ function showKtStart(){const w=ktNatCount(),rd=ktNatRound();
 
 /* ---------- menus ---------- */
 const ov=$('#ov'),toastEl=$('#toast');let toastT,ovMode='title',helpBack=null;
-function toast(t){toastEl.textContent=t;toastEl.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>toastEl.classList.remove('on'),Math.min(4500,Math.max(2000,t.length*85)));}
+let QUIET=0;
+function toast(t){if(QUIET)return;toastEl.textContent=t;toastEl.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>toastEl.classList.remove('on'),Math.min(4500,Math.max(2000,t.length*85)));}
 function endGame(win,retreat){
   if(S.kt){S.over=win?'win':'lose';clearMid();const r=ktEnd(win,retreat);(win?SFX.win:SFX.lose)();setTimeout(()=>showKtEnd(r),retreat?100:900);return;}
   S.over=win?'win':'lose';
@@ -6578,7 +6683,7 @@ function applyLang(){
   document.querySelectorAll('.ub').forEach(b=>{const kd=b.id.slice(3),n=b.querySelector('.nm');if(n)n.textContent=kd==='cmd'?TT('指揮','Command'):nm(K[kd]);});
   try{if(S){updateButtons();hud();}else{$('#lv').textContent=TT('第1陣','Battle 1');$('#phase').textContent=TT('陣地構築','Deploy');$('#rate').textContent=TT('+8.0/秒','+8.0/s');$('#modeBtn').textContent=TT('全軍突撃','All attack');$('#startBtn').innerHTML='<i class="ico ico-saihai"></i><span>'+TT('開戦する','Start battle')+'</span>';}}catch(e){}
 }
-const APP_VER='3D-2026.12.06-1';
+const APP_VER='3D-2026.12.07-3';
 // brush-written labels on the home screen (Japanese only): images of the calligraphy, text kept for screen readers
 function BW(k,t){return`<span class="wimg w-${k}" role="img" aria-label="${t}"></span>`;}
 function WT(k,ja,en){return EN()?en:BW(k,ja);}
@@ -7075,13 +7180,43 @@ function lassoSelect(P){
   let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const q of P){x0=Math.min(x0,q[0]);y0=Math.min(y0,q[1]);x1=Math.max(x1,q[0]);y1=Math.max(y1,q[1]);}
   return S.ents.filter(e=>e.side===0&&!e.k.build&&(filt==='all'||e.kind===filt)&&e.x>=x0&&e.x<=x1&&e.y>=y0&&e.y<=y1&&inPoly(e.x,e.y,P));
 }
+/* ---------- the field view, pulled back: soldiers in blocks of about a hundred of one kind ----------
+   A tap with a unit kind chosen brings in a whole block (about 100) laid out for its job:
+   bows (foot and mounted) in a line just behind the nearest fence or wall of yours, along it;
+   spears and swords in a wider, deeper line behind them; horsemen in a tight clump. Zoomed in, a tap is one squad as before.
+   On the map, nearby squads of the same kind are shown (and picked) as one block. */
+let BLKID=1,LASTBLK=null;
+function placeBlock(x,y){const k=K[sel],nsq=Math.max(1,Math.round(100/k.size)),role=k.ranged?'line':k.horse?'clump':'foot';
+  const fs=S.ents.filter(e=>e.side===0&&e.k.hw&&e.hp>0&&Math.abs(e.y-y)<220&&Math.abs(e.x-x)<420);const pts=[];
+  const rows=(ys,sp,cx0,lo,hi)=>{const per=Math.max(1,Math.floor((hi-lo)/sp)+1);let left=nsq;for(const yy of ys){if(left<=0)break;const m=Math.min(per,left),half=(m-1)*sp/2,cx=clamp(cx0,lo+half,hi-half);
+      for(let i=0;i<m;i++)pts.push([cx-half+i*sp,yy]);left-=m;}};
+  if(fs.length&&role!=='clump'){fs.sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y));const f0=fs[0],row=fs.filter(e=>Math.abs(e.y-f0.y)<30);
+    const lo=Math.min(...row.map(e=>e.x))-14,hi=Math.max(...row.map(e=>e.x))+14,fy=row.reduce((a,e)=>a+e.y,0)/row.length;
+    if(role==='line')rows([fy+15,fy+36,fy+57],24,x,lo,hi);else rows([fy+62,fy+86,fy+110,fy+134],28,x,lo-40,hi+40);}
+  else if(role==='clump'){const c=Math.ceil(Math.sqrt(nsq));for(let i=0;i<nsq;i++)pts.push([x+(i%c-(c-1)/2)*17,y+(Math.floor(i/c)-(c-1)/2)*17]);}
+  else{const per=role==='line'?8:5,sp=role==='line'?24:28;rows([y,y+24,y+48,y+72],sp,x,x-per*sp/2,x+per*sp/2);}
+  const blk=BLKID++;let n=0;QUIET=1;
+  try{for(const p of pts){if(n>=nsq)break;const n0=S.ents.length;if(place(p[0],p[1])){for(let i=n0;i<S.ents.length;i++)S.ents[i].blk=blk;n++;}
+    else if(S.mp[0]<k.cost||S.kt&&(S.pool[sel]||0)<=0)break;}}finally{QUIET=0;}
+  if(!n)return placeOne(x,y);// nothing fitted: try one squad at the tap, which also says why not
+  let m=0;for(const e of S.ents)if(e.blk===blk)m++;
+  toast(TT(`${nm(k)}${m}人をまとめて配置（拡大すると1隊ずつ置ける）`,`${m} ${nm(k)} placed as a block (zoom in to place one squad at a time)`));S.blkT=-1;return true;}
+function placeOne(x,y){QUIET=0;const z=cam.z;cam.z=Math.max(cam.z,.42);try{return place(x,y);}finally{cam.z=z;}}
+// blocks for the map: squads of one kind and side whose centres lie close together (and those brought in together)
+function blocks(){if(S.blkL&&S.t-S.blkT<.5)return S.blkL;S.blkT=S.t;
+  const sq=new Map();for(const e of S.ents){if(e.k.build||e.hp<=0)continue;if(e.blk>=BLKID)BLKID=e.blk+1;let a=sq.get(e.sq);if(!a){a={id:e.sq,x:0,y:0,n:0,side:e.side,kind:e.kind,blk:e.blk};sq.set(e.sq,a);}a.x+=e.x;a.y+=e.y;a.n++;}
+  const L=[...sq.values()].map(a=>(a.x/=a.n,a.y/=a.n,a)),B=[],used=new Set();
+  L.sort((a,b)=>(b.blk||0)-(a.blk||0)||a.y-b.y);
+  for(const a of L){if(used.has(a.id))continue;const b={side:a.side,kind:a.kind,sqs:new Set([a.id]),x:a.x*a.n,y:a.y*a.n,n:a.n};used.add(a.id);
+    for(const c of L){if(used.has(c.id)||c.side!==a.side||c.kind!==a.kind||b.n>=130)continue;
+      if((a.blk&&c.blk===a.blk)||Math.hypot(c.x-b.x/b.n,c.y-b.y/b.n)<70){b.sqs.add(c.id);b.x+=c.x*c.n;b.y+=c.y*c.n;b.n+=c.n;used.add(c.id);}}
+    b.x/=b.n;b.y/=b.n;B.push(b);}
+  return S.blkL=B;}
 function squadAt(sx,sy){
   if(cam.z>=.42)return null;
-  const agg=new Map();
-  for(const e of S.ents){if(e.side!==0||e.k.build)continue;let a=agg.get(e.sq);if(!a){a={x:0,y:0,n:0};agg.set(e.sq,a);}a.x+=e.x;a.y+=e.y;a.n++;}
-  let best=null,bd=24;
-  for(const[id,a]of agg){const p=toScreen(a.x/a.n,a.y/a.n),d=Math.hypot(p[0]-sx,p[1]-sy+10);if(d<bd){bd=d;best=id;}}
-  return best;
+  let best=null,bd=28;LASTBLK=null;
+  for(const a of blocks()){if(a.side!==0)continue;const p=toScreen(a.x,a.y),d=Math.hypot(p[0]-sx,p[1]-sy+12);if(d<bd){bd=d;best=a;}}
+  if(!best)return null;LASTBLK=best.sqs;return [...best.sqs][0];
 }
 function genAt(sx,sy){let best=null,bd=26;for(const e of S.ents){if(e.side!==0||!e.k.gen)continue;const p=toScreen(e.x,e.y),d=Math.hypot(p[0]-sx,p[1]-sy+12);if(d<bd){bd=d;best=e;}}return best;}
 function updGenBar(){
@@ -7091,6 +7226,45 @@ function updGenBar(){
   $('#genTxt').textContent=TT(`将軍${gs.length>1?gs.length+'人':''}・配下${gs.reduce((n,x)=>n+(x.retN||0),0)}人`,`General${gs.length>1?' ×'+gs.length:''} · ${gs.reduce((n,x)=>n+(x.retN||0),0)} men`);
   $('#gAtk').classList.toggle('on',g.cmd==='atk');$('#gHold').classList.toggle('on',g.cmd!=='atk');
 }
+/* 武将モード: controls. Left half: a stick that appears where you touch. Right half: drag to look round.
+   Buttons: 斬 (swing; tap again in rhythm for a run of blows), 乗/降 (mount / dismount), 近衛 (gather your guard), 戦略 (pause and give orders).
+   Keyboard: WASD / arrows, mouse drag, J or space to swing, E mount, G guard, Esc strategy. */
+let HUI=null;
+function heroUI(on){const was=document.body.classList.contains('heroOn');document.body.classList.toggle('heroOn',on);if(was!==on)setTimeout(resize,0);$('#heroBack')&&$('#heroBack').remove();
+  if(!on){if(HUI){HUI.remove();HUI=null;}if(S&&S.halt&&S.hero&&!S.over){const w=document.createElement('div');w.id='heroBack';
+      w.innerHTML=`<button class="cb" id="hbSel">${TT('選んだ兵を近衛に','Make the picked men his guard')}</button> <button class="cb hot" id="hbGo">${TT('▶ 武将に戻る','▶ Back to the general')}</button>`;$('#stage').appendChild(w);
+      w.querySelector('#hbGo').onclick=heroEnter;
+      w.querySelector('#hbSel').onclick=()=>{const L=S.sel.filter(e=>e.side===0&&!e.k.build&&!e.k.ship&&!e.k.gen&&e.hp>0);if(!L.length){toast(TT('先に兵を選んでください（囲んで選ぶ）','Pick some men first (draw round them)'));return;}
+        const n=heroGuard(S.hero,L.length,L);toast(TT(`${n}人を近衛にした`,`${n} men now guard the general`));};}return;}
+  if(HUI)return;const d=HUI=document.createElement('div');d.id='heroUI';
+  d.innerHTML=`<div class="hst"><b id="hName">${TT('武将','General')}</b><div class="hp" id="hHp"><i></i></div><span id="hInfo"></span><span class="wnd" id="hWnd"></span></div>
+    <div class="stick" id="hStick" hidden><i></i></div>
+    <button class="hbt" id="hAtk">${TT('斬','Cut')}</button><button class="hbt" id="hMount">${TT('乗降','Horse')}</button><button class="hbt" id="hGuard">${TT('近衛','Guard')}</button>
+    <button class="hbt" id="hStrat">${TT('戦略 ❚❚','Orders ❚❚')}</button>`;
+  $('#stage').insertBefore(d,$('#toast'));
+  const st=d.querySelector('#hStick'),knob=st.firstChild;let sp=null,sx=0,sy=0,lp=null,lx=0,ly=0;
+  const btn=(id,f)=>{const b=d.querySelector(id);b.addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();f();b.classList.add('on');});b.addEventListener('pointerup',()=>b.classList.remove('on'));b.addEventListener('pointerleave',()=>b.classList.remove('on'));};
+  btn('#hAtk',()=>{HERO.atkQ=1;});btn('#hMount',heroMount);
+  btn('#hGuard',()=>{const n=heroGuard(S.hero,HERO.guardN);toast(TT(`近衛${n}人が武将のまわりに集まる`,`${n} guards gather round the general`));});
+  btn('#hStrat',heroLeave);
+  d.addEventListener('pointerdown',e=>{const r=d.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;d.setPointerCapture(e.pointerId);
+    if(x<r.width*.45&&sp===null){sp=e.pointerId;sx=x;sy=y;st.hidden=false;st.style.left=x+'px';st.style.top=y+'px';knob.style.transform='';}
+    else if(lp===null){lp=e.pointerId;lx=x;ly=y;}});
+  d.addEventListener('pointermove',e=>{const r=d.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+    if(e.pointerId===sp){let dx=(x-sx)/45,dy=(y-sy)/45;const m=Math.hypot(dx,dy);if(m>1){dx/=m;dy/=m;}HERO.mx=dx;HERO.my=dy;knob.style.transform=`translate(${dx*32}px,${dy*32}px)`;}
+    else if(e.pointerId===lp){HERO.yaw-=(x-lx)*.006;HERO.pitch=clamp(HERO.pitch+(y-ly)*.004,.05,.95);lx=x;ly=y;}});
+  const end=e=>{if(e.pointerId===sp){sp=null;HERO.mx=HERO.my=0;st.hidden=true;}if(e.pointerId===lp)lp=null;};
+  d.addEventListener('pointerup',end);d.addEventListener('pointercancel',end);}
+const HKEY=new Set();
+addEventListener('keydown',e=>{if(!HERO.on)return;const k=e.key.toLowerCase();HKEY.add(k);
+  if(k===' '||k==='j'){HERO.atkQ=1;e.preventDefault();}else if(k==='e')heroMount();else if(k==='g'&&S.hero)heroGuard(S.hero,HERO.guardN);else if(k==='escape')heroLeave();heroKeys();});
+addEventListener('keyup',e=>{HKEY.delete(e.key.toLowerCase());if(HERO.on)heroKeys();});
+function heroKeys(){const a=k=>HKEY.has(k);let x=(a('d')||a('arrowright')?1:0)-(a('a')||a('arrowleft')?1:0),y=(a('s')||a('arrowdown')?1:0)-(a('w')||a('arrowup')?1:0);if(x||y){HERO.mx=x;HERO.my=y;HERO.kb=1;}else if(HERO.kb){HERO.mx=HERO.my=0;HERO.kb=0;}}
+function heroHud(){if(!HUI||!S||!S.hero)return;const g=S.hero,H=HERO,b=HUI.querySelector('#hHp');b.classList.toggle('w',!!H.wound);b.firstChild.style.width=(g.hp/g.maxhp*100).toFixed(1)+'%';
+  HUI.querySelector('#hInfo').textContent=TT(`${g.foot?'徒歩':'騎乗'}　近衛 ${retinue(g).length}人　討ち取り ${H.kills}`,`${g.foot?'On foot':'Mounted'}  guard ${retinue(g).length}  kills ${H.kills}`);
+  const hq=HQP[0],atHQ=Math.hypot(g.x-hq.x,g.y-hq.y)<170;
+  HUI.querySelector('#hWnd').textContent=H.wound?(atHQ?TT('本陣で手当て中…','Being tended at the HQ...'):TT(`深手！ 本陣まで ${Math.ceil(H.wT)}秒`,`Wounded! ${Math.ceil(H.wT)}s to reach the HQ`)):'';}
+$('#heroBtn').onclick=heroEnter;
 $('#gAtk').onclick=()=>{if(!S)return;SFX.drums();const gs=S.sel.filter(e=>e.k.gen);const n=setGenCmd(gs,'atk');toast(!n?TT('配下がいません。将軍のまわり（点線の円）に兵を置いてから選ぼう','No retinue. Place troops in the dotted circle around the general first'):S.phase==='battle'?TT('攻勢！ 将軍が配下'+n+'人を率いて攻めかかる','Attack! The general leads '+n+' men forward'):TT('攻勢の構え。開戦したら配下'+n+'人で攻めかかる','Ready to attack with '+n+' men once the battle starts'));updGenBar();};
 $('#gHold').onclick=()=>{if(!S)return;SFX.click();const gs=S.sel.filter(e=>e.k.gen);const n=setGenCmd(gs,'hold');toast(TT('死守！ 将軍と配下'+n+'人がこの場を守り抜く','Hold! The general and '+n+' men defend this spot'));updGenBar();};
 $('#gFree').onclick=()=>{if(!S)return;SFX.click();for(const g of S.sel.filter(e=>e.k.gen))for(const u of S.ents)if(u.lord===g){u.lord=null;if(u.st==='gen'){u.st='hold';u.ax=u.x;u.ay=u.y;}}toast(TT('配下を解いた','Retinue released'));updGenBar();};
@@ -7139,6 +7313,7 @@ function order(us,ex,ey){
 function place(x,y){
   if(!running||S.over)return false;
   if(S.kt&&S.kt.survey)return ktSurveyTap(x,y);
+  if(!QUIET&&cam.z<.42&&UNITK.includes(sel))return placeBlock(x,y);
   const k=K[sel];
   if(sel==='trench'){
     const tc=trenchCost(y);if(S.mp[0]<tc){toast(TT('MPが足りません','Not enough MP'));return false;}
@@ -7245,7 +7420,7 @@ function up(e){
       if(sq!==null&&S.sel.some(u=>!u.k.ship)&&K[(S.squads.get(sq)||{}).kind]&&K[S.squads.get(sq).kind].ship)sq=null;
       if(sq!==null&&S.sel.length&&S.sel.every(u=>u.k.ship)&&S.sel.some(u=>u.sq===sq))sq=null;// tapping the selected ship = land its troops here// tapping a ship with soldiers selected = board it
       if(gAt){S.sel=[gAt];toast(TT('将軍を選択（配下'+(gAt.retN||0)+'人）。下の「攻勢」「死守」か、行き先をタップ','General selected ('+(gAt.retN||0)+' men). Attack, Hold, or tap a destination'));}
-      else if(sq!==null){S.sel=S.ents.filter(u=>u.sq===sq&&u.side===0);toast(TT(K[S.sel[0].kind].n+S.sel.length+'人を選択。行き先をタップ',S.sel.length+' '+nm(K[S.sel[0].kind])+' selected. Tap where to go'));}
+      else if(sq!==null){const B=LASTBLK||new Set([sq]);S.sel=S.ents.filter(u=>B.has(u.sq)&&u.side===0);toast(TT(K[S.sel[0].kind].n+S.sel.length+'人を選択。行き先をタップ',S.sel.length+' '+nm(K[S.sel[0].kind])+' selected. Tap where to go'));}
       else if(S.sel.length){const res=order(S.sel,wx,wy);if(!res)toast(TT(S.sel.length+'人が移動。別の場所をタップで再指示',S.sel.length+' troops moving. Tap elsewhere to redirect'));}
       else toast(TT('まず指で丸く囲んで兵を選ぶ','First circle some troops with your finger'));
     }else{
@@ -7273,9 +7448,9 @@ let errShown=0;
 function frame(now){
   requestAnimationFrame(frame);
   const dt=Math.min(.05,(now-last)/1000);last=now;
-  try{if(running&&S)for(let i=0;i<S.speed;i++)step(dt);}catch(e){console.error(e);if(!errShown){errShown=1;toast(TT('不具合が起きました（'+e.message+'）。ゲームは続けられます','Something went wrong ('+e.message+'). You can keep playing'));}}
+  try{if(running&&S&&!S.halt)for(let i=0;i<S.speed;i++)step(dt);}catch(e){console.error(e);if(!errShown){errShown=1;toast(TT('不具合が起きました（'+e.message+'）。ゲームは続けられます','Something went wrong ('+e.message+'). You can keep playing'));}}
   try{render();}catch(e){console.error(e);}
-  try{hudT-=dt;if(hudT<=0){hudT=.1;hud();}
+  try{hudT-=dt;if(hudT<=0){hudT=.1;hud();heroHud();const hb=$('#heroBtn');if(hb)hb.hidden=!(S&&S.phase==='battle'&&!S.over&&R3.on()&&!HERO.on);if(HERO.on&&(!S||S.over||!S.hero||!R3.on())){HERO.on=false;heroUI(false);R3.hiTex(false);}}
   miniT-=dt;if(miniT<=0){miniT=.25;renderMini();}
   if(running&&S&&!S.over){midT-=dt;if(midT<=0){midT=15;saveMid();}}}catch(e){console.error(e);}
 }
@@ -7294,7 +7469,7 @@ applyLang();
 if(SAVE.ie==null)showNanori({first:1,back:showTitle});else showTitle();
 try{const A=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App;
   if(A)A.addListener('backButton',()=>{if(ov.hidden){showPause();return;}if(ovMode==='pause')resume();else if(ovMode==='help')helpBack();else if(ovMode==='title')A.exitApp();else showTitle();});}catch(e){}
-if(/[?&]shots/.test(location.search))window.__k={setFog:v=>{FOG=v;},AU,Music,fieldToF,detourOK,eCut,cellOf,kt:{ktTurn,ktFocus,get V(){return KTV},set V(v){KTV=v},ktColours,ktRefresh,ktAdvance,ktMarch,ktDefend,ktAuto,ktEvent,ktInvasion,ktNew,ktTapLL,ktMPReg,ktBackOpts,ktNatCount,ktAdj,ktEnd},get WORLD(){return WORLD},snapshot,setEnemyStyle,buildSprites,fieldTo,REGIONS,toScreen,order,nearWater,ownDockNear,upgradeAt,passable,water,place,canBuild,setSel:v=>{sel=v;mode='place';},get EZ0(){return EZ0},step,render,buildBuildingSprites,BSPR,drawLord,lordTier,PAL4:PAL,trenchCost,SAVE,save,get E(){return E},get EW(){return EW},get EH(){return EH},get ER(){return ER},get SPR(){return SPR},UNITK,setGenCmd,assignRetinue,saveCampaign,campCarry,get EZ(){return EZ},get EZ0(){return EZ0},get HQP(){return HQP},drawRider,PAL,drawMon,myMon,get S(){return S},upgradeAt,computeFog,visAt,mk,tryTrench,spawn,startBattle,startLevel,cam,fitView,homeView,clampCam,order,fieldTo,elev,get PZ(){return PZ},get H(){return H},get W(){return W},get running(){return running},set running(v){running=v},R3,get blk(){return blk},get CELL(){return CELL},get GW(){return GW},K};
+if(/[?&]shots/.test(location.search))window.__k={setFog:v=>{FOG=v;},blocks,placeBlock,get BLKS(){return S.blkL},AU,Music,HERO,heroEnter,heroLeave,heroMount,heroGuard,fieldToF,detourOK,eCut,cellOf,kt:{ktTurn,ktFocus,get V(){return KTV},set V(v){KTV=v},ktColours,ktRefresh,ktAdvance,ktMarch,ktDefend,ktAuto,ktEvent,ktInvasion,ktNew,ktTapLL,ktMPReg,ktBackOpts,ktNatCount,ktAdj,ktEnd},get WORLD(){return WORLD},snapshot,setEnemyStyle,buildSprites,fieldTo,REGIONS,toScreen,order,nearWater,ownDockNear,upgradeAt,passable,water,place,canBuild,setSel:v=>{sel=v;mode='place';},get EZ0(){return EZ0},step,render,buildBuildingSprites,BSPR,drawLord,lordTier,PAL4:PAL,trenchCost,SAVE,save,get E(){return E},get EW(){return EW},get EH(){return EH},get ER(){return ER},get SPR(){return SPR},UNITK,setGenCmd,assignRetinue,saveCampaign,campCarry,get EZ(){return EZ},get EZ0(){return EZ0},get HQP(){return HQP},drawRider,PAL,drawMon,myMon,get S(){return S},upgradeAt,computeFog,visAt,mk,tryTrench,spawn,startBattle,startLevel,cam,fitView,homeView,clampCam,order,fieldTo,elev,get PZ(){return PZ},get H(){return H},get W(){return W},get running(){return running},set running(v){running=v},R3,get blk(){return blk},get CELL(){return CELL},get GW(){return GW},K};
 if(IMPORT_MSG)setTimeout(()=>toast(IMPORT_MSG==='ok'?TT('元の武家合戦の記録を引き継ぎました','Progress copied from the original Buke Kassen'):TT('元の武家合戦の記録は見つかりませんでした。新しく始めます','No progress found in the original Buke Kassen. Starting fresh')),600);
 requestAnimationFrame(frame);
 })();
