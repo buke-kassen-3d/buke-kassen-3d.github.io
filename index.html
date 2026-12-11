@@ -1959,6 +1959,7 @@ function heroStep(u,dt){const H=HERO,hq=HQP[0],atHQ=Math.hypot(u.x-hq.x,u.y-hq.y
   if(H.wound&&!atHQ&&!S.over&&(H.wT-=dt)<=0){toast(TT('武将が深手のまま本陣に戻れなかった…','Your general could not reach the HQ in time...'));endGame(false);return null;}
   if((H.tokT-=dt)<=0){H.tokT=.3;const c=[];queryG(gridS[1],u.x,u.y,70,o=>{if(!o.k.build&&!o.k.ship&&o.hp>0&&o.tg===u&&!o.k.ranged)c.push([Math.hypot(o.x-u.x,o.y-u.y),o]);});
     c.sort((a,b)=>a[0]-b[0]);H.tok=new Set(c.slice(0,HERO_TOK).map(x=>x[1]));}
+  if(H.mnt){const m=H.mnt;if(m.t>S.t)H.mnt=null;else if(S.t-m.t>=m.dur){if(m.up&&u.foot)heroMountSwap(u);H.mnt=null;}else{H.atkQ=0;H.v=0;u.hsp=0;u.ang=m.ang;return null;}}
   if(H.atkQ&&u.cdT<=0){H.atkQ=0;heroSwing(u);}
   // speed builds up: on foot almost at once, a horse over a couple of seconds (walk, trot, then gallop) and slows the same way.
   // Held at full speed for a while, the horse lengthens into a full gallop (up to 1.3x).
@@ -2002,9 +2003,14 @@ function heroEnter(){if(!S||S.phase!=='battle'||S.over){toast(TT('武将で戦�
   const g=heroPick(),first=S.hero!==g;S.hero=g;g.st='hero';g.userMove=0;
   if(first){HERO.kills=0;HERO.wound=0;heroGuard(g,HERO.guardN);const P=HQP[1];HERO.yaw=Math.atan2(-(P.x-g.x),-(P.y-g.y));HERO.pitch=.3;}
   S.halt=0;S.sel=[];HERO.on=true;heroUI(true);R3.hiTex(true);}
-function heroLeave(){HERO.on=false;HERO.mx=HERO.my=0;S.halt=1;R3.hiTex(false);heroUI(false);if(S&&S.hero){cam.x=S.hero.x;cam.y=S.hero.y;}CKEY='';
+function heroLeave(){if(HERO.mnt&&S&&S.hero&&HERO.mnt.up&&S.hero.foot)heroMountSwap(S.hero);HERO.mnt=null;HERO.on=false;HERO.mx=HERO.my=0;S.halt=1;R3.hiTex(false);heroUI(false);if(S&&S.hero){cam.x=S.hero.x;cam.y=S.hero.y;}CKEY='';
   toast(TT('一時停止中：指示を出したら「武将に戻る」','Paused: give your orders, then "Back to the general"'));}
-function heroMount(){const g=S&&S.hero;if(!g)return;g.foot=!g.foot;HERO.v=0;HERO.full=0;g.k=g.foot?KGF:K.gen;g.r=g.k.r;SFX.click();
+// getting on and off takes a moment: dismounting he jumps down at once and the horse is led away; mounting, the horse is
+// brought up at a run and he leaps into the saddle. He cannot move or strike meanwhile (HERO.mnt).
+const MNT_UP=.8,MNT_DN=.55;
+function heroMount(){const g=S&&S.hero;if(!g||(HERO.mnt&&HERO.mnt.t<=S.t))return;const up=!!g.foot;HERO.mnt={t:S.t,up,dur:up?MNT_UP:MNT_DN,ang:g.ang};HERO.v=0;HERO.full=0;SFX.click();
+  if(!up)heroMountSwap(g);}
+function heroMountSwap(g){g.foot=!g.foot;g.k=g.foot?KGF:K.gen;g.r=g.k.r;
   toast(g.foot?TT('馬を降りた','You dismount'):TT('馬に乗った','You mount up'));}
 function updGenerals(dt){
   for(const g of S.ents){
@@ -3071,8 +3077,9 @@ function buildPhotoBuildings(only){if(!photoOn())return;const ss=GFXI.ss;
       ((BSPRP[kind]||(BSPRP[kind]={}))[st]||(BSPRP[kind][st]=[]))[side]={c,b:[-w/2,base-h,w/2,base]};}}}
 function stampBuilding(e,x,y){
   const P=BSPRP[e.kind]&&photoOn()?BSPRP[e.kind][e.hp<e.maxhp*.5?'broken':'done']||BSPRP[e.kind].done:null,q=P&&P[e.side];
-  if(q){ctx.drawImage(q.c,x+q.b[0],y+q.b[1],q.b[2]-q.b[0],q.b[3]-q.b[1]);return true;}
-  const c=BSPR[e.kind]&&BSPR[e.kind][e.side];if(!c)return false;const b=BBOX[e.kind];ctx.drawImage(c,x+b[0],y+b[1],b[2]-b[0],b[3]-b[1]);return true;}
+  const fh=e.k.hw?.42:1;// fences: as low as in 3D
+  if(q){ctx.drawImage(q.c,x+q.b[0],y+q.b[1]*fh,q.b[2]-q.b[0],(q.b[3]-q.b[1])*fh);return true;}
+  const c=BSPR[e.kind]&&BSPR[e.kind][e.side];if(!c)return false;const b=BBOX[e.kind];ctx.drawImage(c,x+b[0],y+b[1]*fh,b[2]-b[0],(b[3]-b[1])*fh);return true;}
 // helpers
 function woodGrad(g,x0,y0,x1,y1,base){return lg(g,x0,y0,x1,y1,[shade(base,.18),base,shade(base,-.35)]);}
 function grain(g,x0,y0,x1,y1,n,col){for(let i=0;i<n;i++){const t=(i+.5)/n;ln(g,x0+(x1-x0)*t,y0,x0+(x1-x0)*t+(Math.random()-.5)*.3,y1,col,.08);}}
@@ -3250,7 +3257,9 @@ function castle(g,fl,side,n){// 天守: cut-stone base, white plaster, black boa
   const fx=bt+4*S0;ln(g,fx,by-bh,fx,by-bh-26*S0,'#2a2119',.7);g.fillStyle=fl.flag;g.fillRect(fx,by-bh-26*S0,8*S0,5.5*S0);
 }
 // soldiers in the 2D view are drawn at this size (smaller, so big armies stay readable)
-const U2D=.72;
+// 2D soldiers at the same size as in 3D (a man ~1.7 m = ~9 px at 0.2 m per px): they used to be drawn ~3x larger as icons.
+// Zoom in to see them better. F2 scales everything drawn round a soldier (shadow, rings, offsets) with him.
+const F2=.38,U2D=.72*F2;
 
 /* ---------- camera (portrait, or rotated 90° in landscape: own camp on the left) ---------- */
 let sw=1,sh=1,dpr=1,fitZ=.2,ROT=false;const cam={x:W/2,y:H-400,z:.8};
@@ -3458,6 +3467,7 @@ function render(){
     ctx.fillStyle=COL[1];for(const e of U)if(e.side===1)ctx.fillRect(e.ux-2.5,e.uy-2.5,5,5);
     drawSquadMarkers(vr);
   }else if(!detail){
+    ctx.save();ctx.scale(F2,F2);for(const e of U){e.ux/=F2;e.uy/=F2;}// the simple figures, at the same smaller size (positions stay put)
     U.sort((a,b)=>a.uy-b.uy);
     ctx.fillStyle='rgba(0,0,0,.3)';ctx.beginPath();for(const e of U){ctx.moveTo(e.ux+4,e.uy+4);ctx.ellipse(e.ux+1,e.uy+4,e.k.horse?6:3,1.2,0,0,P);}ctx.fill();
     for(let s=0;s<3;s++){const sd=s===2?0:s,is=e=>s===2?e.side===0&&e.vet:e.side===s&&!(s===0&&e.vet);
@@ -3466,19 +3476,20 @@ function render(){
       ctx.fillStyle=s===2?'#e8675c':'#d8261a';ctx.beginPath();for(const e of U)if(is(e)&&e.kind==='aka'){ctx.rect(e.ux-4.8,e.uy-19,3.4,6);ctx.rect(e.ux-2.4,e.uy-8,4.8,9);}ctx.fill();
     }
     ctx.fillStyle='#1c1916';ctx.beginPath();for(const e of U){ctx.moveTo(e.ux+1.8,e.uy-10);ctx.arc(e.ux,e.uy-10,1.8,0,P);}ctx.fill();
+    ctx.restore();for(const e of U){e.ux*=F2;e.uy*=F2;}
   }else{
     U.sort((a,b)=>a.uy-b.uy);
     ctx.fillStyle='rgba(0,0,0,.32)';ctx.beginPath();
-    for(const e of U){const rx=(e.k.horse?7:e.k.siege?8:3.4)*e.sc;ctx.moveTo(e.ux+1.4+rx,e.uy+4.6);ctx.ellipse(e.ux+1.4,e.uy+4.6,rx,1.4,0,0,P);}ctx.fill();
+    for(const e of U){const rx=(e.k.horse?7:e.k.siege?8:3.4)*e.sc*F2;ctx.moveTo(e.ux+(1.4+rx)*1,e.uy+4.6*F2);ctx.ellipse(e.ux+1.4*F2,e.uy+4.6*F2,rx,1.4*F2,0,0,P);}ctx.fill();
     if(photoOn()){// a soft pool of each side's colour under every soldier
-      const rc=[allyCloth(),enemyGrey()];for(let s=0;s<2;s++){ctx.beginPath();for(const e of U)if(e.side===s){const rx=(e.k.horse?8:4.6)*e.sc;ctx.moveTo(e.ux+rx,e.uy+4.6);ctx.ellipse(e.ux,e.uy+4.6,rx,rx*.42,0,0,P);}
+      const rc=[allyCloth(),enemyGrey()];for(let s=0;s<2;s++){ctx.beginPath();for(const e of U)if(e.side===s){const rx=(e.k.horse?8:4.6)*e.sc*F2;ctx.moveTo(e.ux+rx,e.uy+4.6*F2);ctx.ellipse(e.ux,e.uy+4.6*F2,rx,rx*.42,0,0,P);}
       ctx.globalAlpha=.45;ctx.fillStyle=rc[s];ctx.fill();ctx.globalAlpha=1;}}
-    for(const e of U){if(!(e.chargeT>0))continue;const k=.5+.5*Math.sin(S.t*12+e.id);ctx.fillStyle=`rgba(255,${60+k*60|0},30,${.25+k*.15})`;ctx.beginPath();ctx.ellipse(e.ux,e.uy+3,11,4.5,0,0,Math.PI*2);ctx.fill();}
+    for(const e of U){if(!(e.chargeT>0))continue;const k=.5+.5*Math.sin(S.t*12+e.id);ctx.fillStyle=`rgba(255,${60+k*60|0},30,${.25+k*.15})`;ctx.beginPath();ctx.ellipse(e.ux,e.uy+3*F2,11*F2,4.5*F2,0,0,Math.PI*2);ctx.fill();}
     // red-armour cavalry: speed streaks while galloping
-    for(const e of U){if(e.kind!=='aka'||!e.mv)continue;const q=upr(e.x+Math.cos(e.ang)*10,e.y+Math.sin(e.ang)*10),dx=q[0]-e.ux,dy=q[1]-e.uy,L=Math.hypot(dx,dy)||1,nx=dx/L,ny=dy/L;
+    for(const e of U){if(e.kind!=='aka'||!e.mv)continue;const q=upr(e.x+Math.cos(e.ang)*10,e.y+Math.sin(e.ang)*10),dx=q[0]-e.ux,dy=q[1]-e.uy,L=Math.hypot(dx,dy)||1,nx=dx/L*F2,ny=dy/L*F2;
       for(let i=0;i<3;i++){const o=(i-1)*3.2,len=10+i*3;const g=ctx.createLinearGradient(e.ux-nx*4,e.uy-6,e.ux-nx*(4+len),e.uy-6-ny*len);g.addColorStop(0,'rgba(230,40,25,.55)');g.addColorStop(1,'rgba(230,40,25,0)');
         ctx.strokeStyle=g;ctx.lineWidth=1.3;ctx.beginPath();ctx.moveTo(e.ux-nx*3+(-ny)*o,e.uy-5+nx*o);ctx.lineTo(e.ux-nx*(3+len)+(-ny)*o,e.uy-5-ny*len+nx*o);ctx.stroke();}}
-    const useH=q<3.4;
+    const useH=q*F2<3.4;
     for(const e of U){
       let fr=0;
       if(e.inR&&e.cdT<.3&&e.cdT>0)fr=3;
@@ -3491,9 +3502,9 @@ function render(){
       if(!e.mv&&!e.inR&&!(S.t-(e.atk||-9)<.5)){dir=e.idleDir??dir;}else e.idleDir=dir;
       const sc=e.sc*U2D,At=SPR[e.kind][e.vet?2:e.side],src=useH?At.H:At.A,cw=useH?At.cw/2:At.cw,ch=useH?At.ch/2:At.ch;
       const X0=At.x0??SX0,Y0=At.y0??SY0,WW=At.w??SWD,HH=At.h??SHT;if(At.col)fr=At.col[fr];
-      if(e.trap>0){ctx.save();ctx.beginPath();ctx.rect(e.ux-WW,e.uy-HH,WW*2,HH+.5);ctx.clip();ctx.drawImage(src,0,dir*ch,cw,ch,e.ux-X0*sc,e.uy+9-Y0*sc,WW*sc,HH*sc);ctx.restore();
-        ctx.fillStyle='#3a2a18';ctx.beginPath();ctx.ellipse(e.ux,e.uy+.5,7,2.6,0,0,P);ctx.fill();continue;}
-      ctx.drawImage(src,fr*cw,dir*ch,cw,ch,e.ux-X0*sc,e.uy+4.5-Y0*sc,WW*sc,HH*sc);
+      if(e.trap>0){ctx.save();ctx.beginPath();ctx.rect(e.ux-WW,e.uy-HH,WW*2,HH+.5);ctx.clip();ctx.drawImage(src,0,dir*ch,cw,ch,e.ux-X0*sc,e.uy+9*F2-Y0*sc,WW*sc,HH*sc);ctx.restore();
+        ctx.fillStyle='#3a2a18';ctx.beginPath();ctx.ellipse(e.ux,e.uy+.5*F2,7*F2,2.6*F2,0,0,P);ctx.fill();continue;}
+      ctx.drawImage(src,fr*cw,dir*ch,cw,ch,e.ux-X0*sc,e.uy+4.5*F2-Y0*sc,WW*sc,HH*sc);
     }
   }
   if(!strategic)for(const p of S.proj){
@@ -5006,10 +5017,36 @@ function syncPup(u,e,dt){
   if(!u.act&&e.inR&&e.cdT>0&&e.cdT<=lead)startAct(u,ranged?'shoot':'melee',(ranged?SHOOT.dur*SHOOT.hitAt:.58)-e.cdT);
   if((e.atk??-9)>u.lastAtk){u.lastAtk=e.atk;if(!u.act)startAct(u,ranged?'shoot':'melee',ranged?SHOOT.dur*SHOOT.hitAt:.58);}
 }
+// mounting / dismounting: a riderless horse (MNTV.h) is led up or away, and the general on foot leaps up or down
+const MNTV={m:null,h:null,t0:0,up:false,x:0,y:0,ang:0},MNT_SIDE=4.5;// px beside the general where the horse stands
+function mntUpdate(dt){const m=HERO.mnt,g=S.hero;
+  if(m&&g&&m!==MNTV.m&&MOUNT2.hero){MNTV.m=m;MNTV.t0=m.t;MNTV.up=m.up;MNTV.x=g.x;MNTV.y=g.y;MNTV.ang=m.ang;
+    const h=newPup({id:-77,kind:'hero',side:0,x:g.x,y:g.y,ang:m.ang});h.noRider=true;h.hp=1;MNTV.h=h;}
+  const h=MNTV.h;if(!h)return;const t=(S?S.t:0)-MNTV.t0,c=Math.cos(MNTV.ang),sn=Math.sin(MNTV.ang),R=[-sn,c];
+  let px,py,ang=MNTV.ang;
+  if(MNTV.up){// brought up from behind at a run, then side-steps under him as he leaps
+    if(!m||m!==MNTV.m||t>MNT_UP+.05){MNTV.h=null;MNTV.m=m;return;}
+    const e=clamp(t/.5,0,1),back=26*(1-e)*(1-e),side=MNT_SIDE*(1-sm01(clamp((t-.5)/.3,0,1)));
+    px=MNTV.x-c*back+R[0]*side;py=MNTV.y-sn*back+R[1]*side;
+  }else{// he jumps down, the horse side-steps away from him, stands, then is led off to the rear
+    if(t>9||(t>2.5&&!h.vis)){MNTV.h=null;return;}
+    const side=MNT_SIDE*sm01(clamp(t/.35,0,1)),w=Math.max(0,t-1.),turn=sm01(clamp(w/1.,0,1))*Math.PI*.5;
+    ang=MNTV.ang+turn;// turns away from him (to its right) and is trotted off sideways across the field
+    const dist=w*w/(w+1)*14,ox=Math.cos(MNTV.ang+turn*.6)*dist*.25+Math.cos(ang)*dist,oy=Math.sin(MNTV.ang+turn*.6)*dist*.25+Math.sin(ang)*dist;
+    px=MNTV.x+R[0]*side+ox;py=MNTV.y+R[1]*side+oy;}
+  const nx=toX(px),nz=toZ(py);
+  if(dt>0){h.vx=(nx-h.x)/dt;h.vz=(nz-h.z)/dt;}h.x=nx;h.z=nz;h.y=heightPx(px,py);h.spd=Math.hypot(h.vx,h.vz);
+  const want=Math.atan2(Math.cos(ang),Math.sin(ang)),d=angDiff(h.yaw,want);h.yv=dt>0?clamp(d/dt,-3,3)*.5:0;h.yaw=want;}
+function sm01(x){return x*x*(3-2*x);}
+// how far above the ground the general on foot is while leaping up or jumping down (3D units)
+function mntLift(){const m=HERO.mnt;const t=m?S.t-m.t:9,H=1.25;
+  if(m&&m.up){if(t<.5)return 0;const s=clamp((t-.5)/.3,0,1);return H*s+.35*4*s*(1-s);}
+  if(MNTV.h&&!MNTV.up){const t2=S.t-MNTV.t0;if(t2<.35){const s=t2/.35;return H*(1-s)+.25*4*s*(1-s);}}return 0;}
 function killPup(u){u.alive=false;u.deadT=0;u.act=null;u.dtype=Math.random()<.5?0:1;u.fallSide=Math.random()<.5?-1:1;u.armA=[Math.random(),Math.random(),Math.random(),Math.random()];DEAD.push(u);}
 let LASTS=null;
-function updatePups(dt){if(!S)return;if(S!==LASTS){LASTS=S;PUP.clear();DEAD=[];RUINS=[];BLDS.clear();FXL=[];TRV=-1;}const seen=new Set();
-  for(const e of S.ents){if(e.k.build||e.k.ship||e.kind==='cannon')continue;let u=PUP.get(e.id);if(!u||u.e!==e||u.foot!==!!e.foot||u.hero!==(e===S.hero)){u=newPup(e);u.foot=!!e.foot;u.hero=e===S.hero;PUP.set(e.id,u);}seen.add(e.id);syncPup(u,e,dt);}
+function updatePups(dt){if(!S)return;if(S!==LASTS){LASTS=S;PUP.clear();MNTV.h=null;MNTV.m=null;DEAD=[];RUINS=[];BLDS.clear();FXL=[];TRV=-1;}const seen=new Set();
+  for(const e of S.ents){if(e.k.build||e.k.ship||e.kind==='cannon')continue;let u=PUP.get(e.id);if(!u||u.e!==e||u.foot!==!!e.foot||u.hero!==(e===S.hero)){u=newPup(e);u.foot=!!e.foot;u.hero=e===S.hero;PUP.set(e.id,u);}seen.add(e.id);syncPup(u,e,dt);if(e===S.hero&&e.foot)u.y+=mntLift();}
+  mntUpdate(dt);
   for(const[id,u]of PUP){if(seen.has(id))continue;PUP.delete(id);if(u.e.boarded||u.e.hp>0)continue;killPup(u);}
   for(const u of DEAD)u.deadT+=dt;
   DEAD=DEAD.filter(u=>u.deadT<34);if(DEAD.length>500)DEAD.splice(0,DEAD.length-500);}
@@ -5213,8 +5250,8 @@ function c3m(c){const m=new Float32Array(16);m[0]=c[0];m[4]=c[1];m[8]=c[2];m[1]=
    Built along a shaft: h along the shaft (up = toward the blade), x toward the front (the edge side), y to the side.
    mapTo turns those into model space; every vertex goes on one bone. */
 const WCOL={steel:[.78,.8,.84],steelD:[.42,.44,.48],gold:[.72,.56,.24],shaftB:[.17,.12,.09],shaftK:[.07,.06,.06],red:[.55,.1,.08],yumi:[.09,.07,.06],band:[.78,.64,.36],string:[.9,.87,.76],wrap:[.5,.14,.1]};
-function wpnMesh(spec,map,bone){const out=[],B=bone+32*bone+1024*255;
-  const vtx=(p,n,c,sp)=>{const P=map.p(p),N=map.n(n);out.push(P[0],P[1],P[2],N[0],N[1],N[2],c[0],c[1],c[2],sp,0,0,0,0,B);};
+function wpnMesh(spec,map,bone){const out=[],B=bone+32*bone+1024*255;let BF=null;const bset=f=>{BF=f;};
+  const vtx=(p,n,c,sp)=>{const P=map.p(p),N=map.n(n);out.push(P[0],P[1],P[2],N[0],N[1],N[2],c[0],c[1],c[2],sp,0,0,0,0,BF?BF(p):B);};
   // a ring sweep: pts [h,x,y], radii along x and y, colour per ring
   const sweep=(pts,rx,ry,col,sp,seg=8,cap=true)=>{const R=[];for(let i=0;i<pts.length;i++){const a=pts[Math.max(0,i-1)],b=pts[Math.min(pts.length-1,i+1)];
       let t=[b[0]-a[0],b[1]-a[1],b[2]-a[2]];const tl=Math.hypot(...t)||1;t=t.map(v=>v/tl);// tangent; x axis kept perpendicular to it
@@ -5228,7 +5265,7 @@ function wpnMesh(spec,map,bone){const out=[],B=bone+32*bone+1024*255;
       for(let k=0;k<seg;k++){vtx(pts[i],n,C,sp);vtx(R[i][k][0],n,C,sp);vtx(R[i][(k+1)%seg][0],n,C,sp);}}};
   const line=(h0,h1,n)=>{const p=[];for(let i=0;i<=n;i++)p.push([h0+(h1-h0)*i/n,0,0]);return p;};
   const cyl=(h0,h1,r,col,sp=.2,seg=7)=>{const p=line(h0,h1,1);sweep(p,[r,r],[r,r],()=>col,sp,seg);};
-  for(const it of spec(sweep,line,cyl))it;return new Float32Array(out);}
+  for(const it of spec(sweep,line,cyl,bset))it;return new Float32Array(out);}
 // the shaft: lacquered, with metal rings and an iron butt cap
 function wShaft(cyl,h0,h1,r,col,rings,ringCol){cyl(h0,h0+.06,r*1.15,WCOL.steelD,.6);cyl(h0+.06,h1,r,col,.35);for(const h of rings)cyl(h-.012,h+.012,r*1.18,ringCol,.6);return[];}
 // a yari head: straight, diamond-section blade with a collar
@@ -5244,17 +5281,29 @@ function wNagi(sweep,cyl,h0,L){cyl(h0-.015,h0+.012,.04,WCOL.shaftK,.5);cyl(h0+.0
 function wYumi(sweep,cyl,lo,hi,s){const P=[],r=[],r2=[];for(let i=0;i<=24;i++){const h=lo+(hi-lo)*i/24,t=h>0?h/hi:-h/-lo;P.push([h,(-.17*t*t+.035*Math.pow(t,10))*s,0]);r.push(.016*(1-.45*t));r2.push(.011*(1-.45*t));}
   sweep(P,r,r2,i=>{const h=P[i][0];return Math.abs(h)<.08*s?WCOL.wrap:(Math.abs(h)>.12*s&&(Math.floor(h/(.13*s))&1)?WCOL.band:WCOL.yumi);},.5,6);
   const tz=(-.17+.035)*s;sweep([[hi*.985,tz,0],[lo*.985,tz,0]],[.0035,.0035],[.0035,.0035],()=>WCOL.string,.2,4,false);return[];}
+// the same yumi for a foot archer whose draw is baked (tools/foot_anim_bake.py): the limbs share the grip bone (16)
+// with a tip bone (18 upper, 19 lower) that moves back as the bow bends, the string runs from the tips to the nock
+// bone (17, on the drawing hand), and the arrow is bone 20 (made invisible when no arrow is on the string)
+const BOWNOCK=.03;
+function wYumiB(sweep,cyl,lo,hi,s,bset){const P=[],r=[],r2=[];for(let i=0;i<=24;i++){const h=lo+(hi-lo)*i/24,t=h>0?h/hi:-h/-lo;P.push([h,(-.17*t*t+.035*Math.pow(t,10))*s,0]);r.push(.016*(1-.45*t));r2.push(.011*(1-.45*t));}
+  const BW=(b0,b1,w)=>b0+32*b1+1024*Math.round(255*clamp(w,0,1));
+  bset(p=>{const h=p[0],t=h>0?h/hi:h/lo;return BW(h>0?18:19,16,Math.pow(clamp(t,0,1),1.7));});
+  sweep(P,r,r2,i=>{const h=P[i][0];return Math.abs(h)<.08*s?WCOL.wrap:(Math.abs(h)>.12*s&&(Math.floor(h/(.13*s))&1)?WCOL.band:WCOL.yumi);},.5,6);
+  const tz=(-.17+.035)*s;bset(p=>Math.abs(p[0]-BOWNOCK)<.004?BW(17,17,1):BW(p[0]>BOWNOCK?18:19,16,1));
+  sweep([[hi*.985,tz,0],[BOWNOCK,tz,0]],[.0035,.0035],[.0035,.0035],()=>WCOL.string,.2,4,false);
+  sweep([[BOWNOCK,tz,0],[lo*.985,tz,0]],[.0035,.0035],[.0035,.0035],()=>WCOL.string,.2,4,false);
+  bset(()=>BW(20,20,1));const ax=.007;// the arrow: from the nock toward the target, just right of the bow
+  sweep([[BOWNOCK,tz,ax],[BOWNOCK,tz+.8,ax]],[.0045,.0045],[.0045,.0045],()=>WCOL.band,.3,4,true);
+  sweep([[BOWNOCK,tz+.8,ax],[BOWNOCK,tz+.86,ax]],[.006,.001],[.006,.001],()=>WCOL.steel,.8,4,true);
+  bset(null);return[];}
 // shaft frame -> model space (foot: the weapon bone's own frame, mounts: along the model's own pole)
 function wMap(o,a,f){const sd=[a[1]*f[2]-a[2]*f[1],a[2]*f[0]-a[0]*f[2],a[0]*f[1]-a[1]*f[0]];
   return{p:q=>[o[0]+a[0]*q[0]+f[0]*q[1]+sd[0]*q[2],o[1]+a[1]*q[0]+f[1]*q[1]+sd[1]*q[2],o[2]+a[2]*q[0]+f[2]*q[1]+sd[2]*q[2]],
     n:q=>{const v=[a[0]*q[0]+f[0]*q[1]+sd[0]*q[2],a[1]*q[0]+f[1]*q[1]+sd[1]*q[2],a[2]*q[0]+f[2]*q[1]+sd[2]*q[2]],l=Math.hypot(...v)||1;return v.map(x=>x/l);}};}
 // which units get a drawn weapon: foot (in the weapon bone frame: tip +y, front +z) and mounted (along the pole)
 const FOOTW={spear:(sw,ln,cy)=>[wShaft(cy,-1.18,.62,.015,WCOL.shaftB,[-.6,.1,.5],WCOL.steelD),wYari(sw,cy,.64,.3)],
-  archer:(sw,ln,cy)=>[wYumi(sw,cy,-.66,1.32,.92)],
-  // the hero on foot: a katana - black-wrapped grip, gold guard, a curved blade (edge to the front, curving back)
-  heroF:(sw,ln,cy)=>{cy(-.27,-.01,.017,WCOL.shaftK,.4);cy(-.012,.008,.045,WCOL.gold,.7,10);const P=[],rx=[],ry=[];
-    for(let i=0;i<=12;i++){const t=i/12,w=.016*(t>.9?Math.max(.08,(1-t)/.1):1-.25*t);P.push([.008+.74*t,-.045*t*t+w*.3,0]);rx.push(w);ry.push(.0045*(1-t*.5));}
-    sw(P,rx,ry,()=>WCOL.steel,.95,6);return[];}};
+  archer:(sw,ln,cy,bs)=>[wYumiB(sw,cy,-.66,1.32,.92,bs)],ainu_archer:(sw,ln,cy,bs)=>[wYumiB(sw,cy,-.61,.69,.85,bs)]};
+const BOWS={archer:.92,ainu_archer:.85};
 const MOUNTW={cav:{lo:.78,top:2.62,f:(sw,ln,cy,h0,h1)=>[wShaft(cy,h0,h1,.016,WCOL.shaftB,[h1-.9,h1-.45,h1-.05],WCOL.gold),wYari(sw,cy,h1+.02,.34)]},
   get hero(){return MOUNTW.aka;},
   aka:{lo:.92,top:2.42,f:(sw,ln,cy,h0,h1)=>[wShaft(cy,h0,h1,.017,WCOL.shaftK,[h1-.75,h1-.4,h1-.1],WCOL.gold),cy(h1-.32,h1-.2,.0185,WCOL.red,.4),wNagi(sw,cy,h1+.02,.6)]}};
@@ -5308,37 +5357,93 @@ function mountRig(A){if(A.__rig)return;A.__rig=1;const B=A.bones,ix=n=>B.indexOf
         const t=V.dot(V.sub(P,pv(c)),axis(c));if(name===c&&t>=r||name===a&&t<=-r)continue;best=[ix(c),ix(a),sm(t,r)];bd=d;}
       if(best){bw[v*3]=best[0];bw[v*3+1]=best[1];bw[v*3+2]=Math.round(255*best[2]);}}
     L.bw=u8b64(bw);}}
-function buildFoot(){const A=window.FOOT3D;if(!A||!gl)return;const out={};let wait=0;if(A.archer&&!A.heroF)A.heroF=A.archer;// the hero on foot shares the archer's body
+function buildFoot(){const A=window.FOOT3D;if(!A||!gl)return;const out={};let wait=0;if(A.sword&&!A.heroF)A.heroF=A.sword;// the general on foot: the sword soldier's body, katana and baked cuts
   for(const kind in A){const e=A[kind],lo=e.lo,hi=e.hi,FW=FOOTW[kind];footRig(e);
     // a drawn weapon in place of the model's own (it sits in the weapon bone's frame directly: no Cw, grip at the origin)
     const ok=FW?(B=>!B.includes(16)&&rigTriOK(B)):rigTriOK,ex=FW?wpnMesh(FW,wMap([0,0,0],[0,1,0],[0,0,1]),16):null,ml=(L,ck)=>meshOfLod(L,lo,hi,ck,null,ok,ex);
-    const m0=ml(e.lods[0],'col'),M={kind,q:e.q,C:e.C.map(c3m),Cw:c3m(FW?[1,0,0,0,1,0,0,0,1]:e.Cw),grip:FW?[0,0,0]:e.grip,hand:e.hand,hip:e.q[0][1],
+    const m0=ml(e.lods[0],'col'),M={kind,anim:footAnim(e.anim),bowS:BOWS[kind]||0,q:e.q,C:e.C.map(c3m),Cw:c3m(FW?[1,0,0,0,1,0,0,0,1]:e.Cw),grip:FW?[0,0,0]:e.grip,hand:e.hand,hip:e.q[0][1],
       lods:[[m0,m0],[ml(e.lods[1],'col'),ml(e.lods[1],'colE')],[ml(e.lods[2],'col'),ml(e.lods[2],'colE')]],tex:[null,null]};
     out[kind]=M;wait+=2;texFrom(e.tex,t=>{M.tex[0]=t;if(--wait===0){FOOTM=out;setTimeout(()=>freeSrc('FOOT3D'),3000);}});texFrom(e.texE,t=>{M.tex[1]=t;if(--wait===0){FOOTM=out;setTimeout(()=>freeSrc('FOOT3D'),3000);}});
     // the middle distance has its own small baked texture (tools/lod_bake.py); until it arrives that distance uses the far model
     const L1=e.lods[1];if(L1&&L1.tex){M.tex1=[null,null];texFrom(L1.tex,t=>M.tex1[0]=t);texFrom(L1.texE||L1.tex,t=>M.tex1[1]=t);}}}
-const FPAR=[-1,0,1,2,2,4,5,2,7,8,0,10,11,0,13,14],FS=[...Array(17)].map(()=>new Float32Array(16)),_fr=new Float32Array(16),_ft=new Float32Array(16);
+/* ---------- baked motions (tools/foot_anim_bake.py, solved offline in tools/prerender) ----------
+   Per clip and frame, each bone's rotation and where its joint is, in the model's own frame. A soldier standing,
+   walking, running or making its attack (cut / thrust / shoot) only blends between stored frames here: no joints are
+   worked out. Anything else (blocking, being hit down, dying) still comes from the game's own rig. */
+function footAnim(A){if(!A)return null;const o={};
+  for(const k in A){const c=A[k],b=new Int16Array(b64u8(c.b).buffer),f=new Float32Array(b.length);
+    for(let i=0;i<b.length;i++){const j=i%7;f[i]=j<4?b[i]/32767:b[i]/2000;}
+    let x=null;if(c.x){const xb=new Int16Array(b64u8(c.x).buffer);x=new Float32Array(xb.length);for(let i=0;i<xb.length;i++)x[i]=i%5<3?xb[i]/2000:xb[i]/32767;}
+    o[k]={n:c.n,b:f,x};}return o;}
+const ANB=17*7,_pa=new Float32Array(ANB),_pb=new Float32Array(ANB),_pc=new Float32Array(ANB),_xa=new Float32Array(5),_xb=new Float32Array(5),_xc=new Float32Array(5);
+// o = a + (b-a)*w, quaternions by normalised lerp on the near side
+function poseMix(o,a,b,w,xo,xa,xb){for(let i=0;i<17;i++){const k=i*7,d=a[k]*b[k]+a[k+1]*b[k+1]+a[k+2]*b[k+2]+a[k+3]*b[k+3]<0?-1:1;let l=0;
+    for(let j=0;j<4;j++){o[k+j]=a[k+j]+(b[k+j]*d-a[k+j])*w;l+=o[k+j]*o[k+j];}l=1/Math.sqrt(l||1);for(let j=0;j<4;j++)o[k+j]*=l;
+    for(let j=4;j<7;j++)o[k+j]=a[k+j]+(b[k+j]-a[k+j])*w;}
+  if(xo)for(let j=0;j<5;j++)xo[j]=xa[j]+(xb[j]-xa[j])*w;return o;}
+function clipAt(o,xo,C,f,loop){const n=C.n;let i0,w;
+  if(n===1){i0=0;w=0;}else if(loop){const t=((f%1)+1)%1*n;i0=Math.floor(t)%n;w=t-Math.floor(t);}else{const t=clamp(f,0,1)*(n-1);i0=Math.min(n-2,Math.floor(t));w=t-i0;}
+  const i1=n===1?0:loop?(i0+1)%n:i0+1;
+  _pa.set(C.b.subarray(i0*ANB,i0*ANB+ANB));_pb.set(C.b.subarray(i1*ANB,i1*ANB+ANB));
+  if(C.x&&xo){_xa.set(C.x.subarray(i0*5,i0*5+5));_xb.set(C.x.subarray(i1*5,i1*5+5));}else if(xo){_xa.fill(0);_xb.fill(0);}
+  return poseMix(o,_pa,_pb,w,xo,_xa,_xb);}
+const ATKOF={heroF:'cut',sword:'cut',gaya_sword:'cut',eng:'cut',spear:'thrust',archer:'shoot',ainu_archer:'shoot'};
+const _P1=new Float32Array(ANB),_P2=new Float32Array(ANB),_P3=new Float32Array(ANB),_X1=new Float32Array(5),_X2=new Float32Array(5),_X3=new Float32Array(5),_U=new Float32Array(16),_L=new Float32Array(16);
+// the baked pose for this soldier now, or false when the game's own rig has to do it
+function footBaked(u,M,P,X){const A=M.anim;if(!A||!u.alive||u.down)return false;const a=u.act;
+  if(a&&ATKOF[u.kind]!==a.type)return false;
+  const sp=u.aspd||0,wv=Math.max(clamp(sp/1.4,0,1),clamp(Math.abs(u.ayv||0)*.5,0,.7)),rn=clamp((sp-2.2)/1.6,0,1),ph=(u.gait||0)/TAU;// turning on the spot steps round too
+  clipAt(_P1,_X1,A.stand,0,false);if((u.stance||0)>0){clipAt(_P2,_X2,A.ready,0,false);poseMix(_P1,_P1,_P2,u.stance,_X1,_X1,_X2);}
+  if(wv>0){clipAt(_P2,_X2,A.walk,ph,true);if(rn>0){clipAt(_P3,_X3,A.run,ph,true);poseMix(_P2,_P2,_P3,rn,_X2,_X2,_X3);}poseMix(_P1,_P1,_P2,wv,_X1,_X1,_X2);}
+  if(a){const t=clamp(a.t/(a.dur||1),0,1);clipAt(_P2,_X2,A.atk,t,false);poseMix(P,_P1,_P2,clamp(a.t/.08,0,1),X,_X1,_X2);}else{P.set(_P1);X.set(_X1);}
+  return true;}
+// bone i: rotation from the quaternion, the joint c put where the clip says
+function placeQ(out,U,P,i,c){const k=i*7,w=P[k],x=P[k+1],y=P[k+2],z=P[k+3],L=_L;
+  L[0]=1-2*(y*y+z*z);L[1]=2*(x*y+w*z);L[2]=2*(x*z-w*y);L[3]=0;L[4]=2*(x*y-w*z);L[5]=1-2*(x*x+z*z);L[6]=2*(y*z+w*x);L[7]=0;
+  L[8]=2*(x*z+w*y);L[9]=2*(y*z-w*x);L[10]=1-2*(x*x+y*y);L[11]=0;
+  L[12]=P[k+4]-(L[0]*c[0]+L[4]*c[1]+L[8]*c[2]);L[13]=P[k+5]-(L[1]*c[0]+L[5]*c[1]+L[9]*c[2]);L[14]=P[k+6]-(L[2]*c[0]+L[6]*c[1]+L[10]*c[2]);L[15]=1;
+  M4.mul(out,U,L);}
+const _PB=new Float32Array(ANB),_XB=new Float32Array(5),_Z3=[0,0,0];
+const FPAR=[-1,0,1,2,2,4,5,2,7,8,0,10,11,0,13,14],FS=[...Array(21)].map(()=>new Float32Array(16)),_fr=new Float32Array(16),_ft=new Float32Array(16);
 function rotOnly(o,m){for(let c=0;c<3;c++){const l=Math.hypot(m[c*4],m[c*4+1],m[c*4+2])||1;o[c*4]=m[c*4]/l;o[c*4+1]=m[c*4+1]/l;o[c*4+2]=m[c*4+2]/l;o[c*4+3]=0;}o[12]=o[13]=o[14]=0;o[15]=1;return o;}
 // out = T(at) * R * C * T(-q)
 function placeRC(out,at,R,C,q){M4.mul(_ft,R,C);const p=M4.pt(_ft,q[0],q[1],q[2]);out.set(_ft);out[12]=at[0]-p[0];out[13]=at[1]-p[1];out[14]=at[2]-p[2];}
-function footMats(u,M,BT,off){const W=u.W,q=M.q;
+function footMats(u,M,BT,off){const W=u.W,q=M.q,nb=M.bowS?21:17;
+  if(footBaked(u,M,_PB,_XB)){M4.trs(_U,u.x,u.y,u.z,u.yaw,0,0);M4.mul(_U,_U,M4.trs(_ft,-q[0][0],0,-q[0][2],0,0,0));
+    for(let i=0;i<17;i++)placeQ(FS[i],_U,_PB,i,i<16?q[i]:(M.grip||_Z3));
+    if(M.bowS){const X=_XB;M4.mul(FS[17],FS[16],M4.trs(_ft,X[0],X[1],X[2],0,0,0));const b=-.17*X[3]*M.bowS;M4.mul(FS[18],FS[16],M4.trs(_ft,0,0,b,0,0,0));FS[19].set(FS[18]);
+      if(X[4]>.5)FS[20].set(FS[17]);else FS[20].fill(0);}
+    for(let i=0;i<nb;i++)BT.set(FS[i],off+i*16);return;}
   {const t=M4.trs(new Float32Array(16),0,M.hip-.92,0,0,0,0);M4.mul(FS[0],W[0],t);const T2=M4.trs(new Float32Array(16),-q[0][0],-q[0][1],-q[0][2],0,0,0);M4.mul(FS[0],FS[0],T2);}
   for(let i=1;i<16;i++){const P=FS[FPAR[i]],at=M4.pt(P,q[i][0],q[i][1],q[i][2]);placeRC(FS[i],at,rotOnly(_fr,W[i]),M.C[i],q[i]);}
   // the weapon at the gripping hand (the game's hand nearest its weapon bone)
   const w=W[16],dl=(w[12]-W[6][12])**2+(w[13]-W[6][13])**2+(w[14]-W[6][14])**2,dr=(w[12]-W[9][12])**2+(w[13]-W[9][13])**2+(w[14]-W[9][14])**2;
   const hi=dl<dr?0:1,hb=hi?9:6,hc=M.hand[hi],at=M4.pt(FS[hb],hc[0],hc[1],hc[2]);
   placeRC(FS[16],at,rotOnly(_fr,w),M.Cw,M.grip);
-  for(let i=0;i<17;i++)BT.set(FS[i],off+i*16);}
+  if(M.bowS){FS[17].set(FS[16]);FS[18].set(FS[16]);FS[19].set(FS[16]);FS[20].fill(0);}
+  for(let i=0;i<nb;i++)BT.set(FS[i],off+i*16);}
 /* ---------- the akazonae made with Meshy (web/aka3d.js): one textured mesh, horse and rider together ----------
    Bones follow the game's own horse animation (poseHorse): each leg/neck/head/tail bone of the code-built horse
    gives its rotation, applied around the matching joint of this horse. The rider's chest leans, the right arm and
    naginata swing for cuts and thrusts. Falls with the horse when killed. */
-let AKAM=null,AKALOAD=false;const AKAT0=Date.now(),AKAFAIL=()=>Date.now()-AKAT0>25000;
+let AKAM=null,AKALOAD=false,M2OFF=/[?&]m2off/.test(location.search);const I4=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);const AKAT0=Date.now(),AKAFAIL=()=>Date.now()-AKAT0>25000;
 function loadAka(){if(AKALOAD)return;AKALOAD=true;const go=()=>{try{buildAka();}catch(e){console.error(e);AKAM=null;}};
   loadModel('mount3d.js','MOUNT3D',go);}
 function b64u8(s){const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
 function buildAka(){const MA=window.MOUNT3D;if(!MA||!gl)return;const res={};let wait=0;if(MA.aka&&!MA.hero)MA.hero=MA.aka;/* the mounted hero shares the 赤備 rider */for(const kind in MA)buildMount(MA[kind],kind,res,()=>{if(--wait===0){AKAM=res;setTimeout(()=>freeSrc('MOUNT3D'),3000);}},()=>wait++);}
-function buildMount(A,kind,res,done,inc){mountRig(A);const lo=A.lo,hi=A.hi;inc();
+/* ---------- mounted units v2 (tools/mount_rebuild.py): horse and rider as two skinned parts, motions baked ----------
+   Each part fits the 32 bones of a drawn row: the horse (spine, neck x2, head, tail x2, four legs of six bones) on one
+   row, the rider (saddle, spine, head, both arms, the weapon) on the next. Gaits (walk / trot / gallop) and the
+   rider's attacks were solved offline (tools/prerender: gait.py, aka_acts.py); here frames are only blended. */
+const MOUNT2={};
+function buildMount2(V,kind,res){const P={};let wait=0;
+  for(const nm of['horse','rider']){const p=V.parts[nm],lo=p.lo,hi=p.hi;
+    const M={lods:p.lods.map(L=>meshOfLod(L,lo,hi,'col',null,null,null)),tex:null,tex1:null};P[nm]=M;wait++;
+    texFrom(p.tex,t=>{M.tex=t;if(--wait===0)MOUNT2[kind]=V2;});if(p.lods[1].tex)texFrom(p.lods[1].tex,t=>M.tex1=t);}
+  const dec=c=>{const b=new Int16Array(b64u8(c.b).buffer),f=new Float32Array(b.length);for(let i=0;i<b.length;i++)f[i]=i%7<4?b[i]/32767:b[i]/2000;return{n:c.n,nb:c.nb,b:f};};
+  const an={h:{},r:{}};for(const g of['h','r'])for(const k in V.anim[g])an[g][k]=dec(V.anim[g][k]);
+  const V2={h:P.horse,r:P.rider,an,hpiv:V.hpiv,rpiv:V.rpiv};return V2;}
+function buildMount(A,kind,res,done,inc){mountRig(A);const lo=A.lo,hi=A.hi;inc();if(A.v2)try{buildMount2(A.v2,kind,res);}catch(e){console.error(e);}
   // the tail hangs from one bone in the model: split it into three (root, middle, end) so it can stream out behind at a run
   const nb0=A.bones.length,T2=nb0,T3b=nb0+1,tp=A.piv.tail,TY=[tp[1],tp[1]-.34,tp[1]-.72];
   const tw=(y,a)=>clamp((a-y)/.16+.5,0,1);// 0 above the joint at height a, 1 below
@@ -5380,6 +5485,38 @@ function pivR(out,par,R,pv){const A=_ap;A.set(R);A[3]=A[7]=A[11]=0;A[15]=1;
   A[12]=pv[0]-(R[0]*pv[0]+R[4]*pv[1]+R[8]*pv[2]);A[13]=pv[1]-(R[1]*pv[0]+R[5]*pv[1]+R[9]*pv[2]);A[14]=pv[2]-(R[2]*pv[0]+R[6]*pv[1]+R[10]*pv[2]);M4.mul(out,par,A);}
 const AKCUT=[[0,0],[.3,-.6],[.42,-.7],[.55,1.75],[.7,1.6],[1,0]],AKTH=[[0,0],[.3,1.1],[.42,1.25],[.55,1.45],[.72,1.4],[1,0]];
 function akKey(K,t){let i=0;while(i<K.length-2&&t>=K[i+1][0])i++;const a=K[i],b=K[i+1],x=clamp((t-a[0])/((b[0]-a[0])||1),0,1),e=x*x*(3-2*x);return a[1]+(b[1]-a[1])*e;}
+const M2B=[...Array(4)].map(()=>new Float32Array(33*7)),MX=new Float32Array(16),MU=new Float32Array(16),M2S=new Float32Array(16),MFS=[...Array(43)].map(()=>new Float32Array(16));
+function clipN(o,C,f,loop){const n=C.n,nb=C.nb,S=nb*7;let i0,w;
+  if(n===1){i0=0;w=0;}else if(loop){const t=((f%1)+1)%1*n;i0=Math.floor(t)%n;w=t-Math.floor(t);}else{const t=clamp(f,0,1)*(n-1);i0=Math.min(n-2,Math.floor(t));w=t-i0;}
+  const i1=n===1?0:loop?(i0+1)%n:i0+1,a=C.b,A=i0*S,B=i1*S;
+  for(let j=0;j<nb;j++){const k=j*7,d=a[A+k]*a[B+k]+a[A+k+1]*a[B+k+1]+a[A+k+2]*a[B+k+2]+a[A+k+3]*a[B+k+3]<0?-1:1;let l=0;
+    for(let q=0;q<4;q++){o[k+q]=a[A+k+q]+(a[B+k+q]*d-a[A+k+q])*w;l+=o[k+q]*o[k+q];}l=1/Math.sqrt(l||1);for(let q=0;q<4;q++)o[k+q]*=l;
+    for(let q=4;q<7;q++)o[k+q]=a[A+k+q]+(a[B+k+q]-a[A+k+q])*w;}return o;}
+function mixN(o,a,b,w,nb){if(w<=0){if(o!==a)o.set(a.subarray(0,nb*7));return o;}if(w>=1){o.set(b.subarray(0,nb*7));return o;}
+  for(let j=0;j<nb;j++){const k=j*7,d=a[k]*b[k]+a[k+1]*b[k+1]+a[k+2]*b[k+2]+a[k+3]*b[k+3]<0?-1:1;let l=0;
+    for(let q=0;q<4;q++){o[k+q]=a[k+q]+(b[k+q]*d-a[k+q])*w;l+=o[k+q]*o[k+q];}l=1/Math.sqrt(l||1);for(let q=0;q<4;q++)o[k+q]*=l;
+    for(let q=4;q<7;q++)o[k+q]=a[k+q]+(b[k+q]-a[k+q])*w;}return o;}
+// horse bones on row `off`, rider bones on the next row; the horse's world (slope, turning lean, falling) still comes
+// from the game's horse rig (u.HW[0]), the legs, neck, tail and the rider's arms from the baked frames
+function mount2Mats(u,V,BT,off){const an=V.an,s=u.aspd||0,sm=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);};
+  const ph=(u.hgait||0)/TAU,alive=u.alive,[H0,H1,H2,H3]=M2B;
+  const wG=alive?sm(4.4,6,s):0,wW=(1-sm(1.7,2.9,s))*(1-wG),wT=Math.max(0,1-wW-wG),mv=alive?Math.max(sm(.15,.6,s),clamp(Math.abs(u.ayv||0)*.6,0,.8)):0;
+  clipN(H1,an.h.walk,ph,true);if(wT>0){clipN(H2,an.h.trot,ph,true);mixN(H1,H1,H2,wT/(wW+wT||1),33);}
+  if(wG>0){clipN(H2,an.h.gallop,ph,true);mixN(H1,H1,H2,wG,33);}clipN(H0,an.h.stand,0,false);mixN(H0,H0,H1,mv,33);
+  // the rider: at rest, or in the middle of a cut / thrust
+  const a=u.act;clipN(H3,an.r.rest,0,false);
+  if(a&&alive){const k=a.type==='thrust'?'thrust':a.type==='cut'?(a.v===3&&an.r.sweep?'sweep':a.v===2||a.v<0?'cutL':'cutR'):null;
+    if(k&&an.r[k]){clipN(H2,an.r[k],clamp(a.t/(a.dur||1),0,1),false);mixN(H3,H3,H2,clamp(a.t/.08,0,1),10);}}
+  // a new blow begun mid-swing continues from where the arms were, rather than jumping back to rest
+  if(!u.rp){u.rp=new Float32Array(70);u.rq=new Float32Array(70);u.rpOk=0;}
+  if(a!==u.ra){u.ra=a;if(u.rpOk&&a){u.rq.set(u.rp);u.rq0=T3();}}
+  if(u.rq0!==undefined&&alive){const f=(T3()-u.rq0)/.12;if(f<1)mixN(H3,u.rq,H3,Math.max(0,f),10);}
+  u.rp.set(H3.subarray(0,70));u.rpOk=1;
+  M4.mul(MU,u.HW[0],M4.trs(MX,0,-1.05,0,0,0,0));
+  for(let i=0;i<33;i++)placeQ(MFS[i],MU,H0,i,V.hpiv[i]);
+  for(let i=0;i<32;i++)BT.set(MFS[i],off+i*16);
+  M2S.set(MFS[32]);// the saddle: the rider's frame rides it
+  for(let i=0;i<10;i++){placeQ(MFS[33+i],M2S,H3,i,V.rpiv[i]);BT.set(MFS[33+i],off+512+i*16);}}
 function akaMats(u,BT,off,MM){const H=u.HW,P=MM.piv;
   M4.mul(AKW[0],H[0],M4.trs(_ar,0,-1.05,0,0,0,0));
   for(const[i,h,p]of AKB){const hp=HOSK[h][0];M4.inv(_ai,H[hp]);M4.mul(_al,_ai,H[h]);pivR(AKW[i],AKW[p],_al,P[i]);}
@@ -5442,17 +5579,21 @@ function akBowPose(u,a,MM){const P=MM.piv,C=AKW[12],SL=P[13],GR=P[14],SR=P[15],E
   bxM(AKW[18],C,nock,R3I,MID);
   if(arrow){const src=t<.22?H1:nock;bxM(AKW[19],C,src,rotFT(BV.sub(GR,MID),BV.sub(Gw,src)),MID);}else bxM(AKW[19],C,H1,R3I,MID,0);}
 function drawSoldiers(){const pk=GL.prog.sk;let rows=0;const G=new Map(),add=(mesh,row,fl,lac)=>{let g=G.get(mesh);if(!g){G.set(mesh,g=[]);mesh.lac=lac;}g.push(row,fl,0,0);};
-  boneTex((PUP.size+DEAD.length)*2+4);const BT=GL.btd;
+  boneTex((PUP.size+DEAD.length)*2+6);const BT=GL.btd;
   const GA=new Map(),addA=(mesh,row,fl,tex)=>{const k=tex;let m=GA.get(mesh);if(!m)GA.set(mesh,m=new Map());let g=m.get(k);if(!g)m.set(k,g=[]);g.push(row,fl,0,0);};
-  const HM=HERO.on,each=u=>{if(!u.vis)return;const d2=(u.x-VIEW.eye[0])**2+(u.z-VIEW.eye[2])**2,k2=VISK*VISK;u.dot=d2>(HM?HFAR3:FAR3)&&u.alive;if(u.dot){R3PROF.ld[3]++;return;}if(!u.posed)return;const lod=FORCELOD>=0?FORCELOD:HM?(d2<HNEAR2?0:d2<HFAR2?1:2):d2<NEAR2*k2?0:d2<FAR2*k2?1:2;R3PROF.ld[lod]++;const fl=clamp(1-(T3()-u.hitT)/.12,0,1);if(rows+2>GL.btRows){u.dot=true;return;}/* past what the bone texture holds: drawn as a dot */
-    const MM=AKAM&&u.HW&&!(u.side===1&&u.style)&&AKAM[u.kind];if(MM){akaMats(u,BT,rows*512,MM);const E=u.side===1&&AKAM['E'+u.kind];
+  const HM=HERO.on,each=u=>{if(!u.vis)return;const d2=(u.x-VIEW.eye[0])**2+(u.z-VIEW.eye[2])**2,k2=VISK*VISK;u.dot=d2>(HM?HFAR3:FAR3)&&u.alive;if(u.dot){R3PROF.ld[3]++;return;}if(!u.posed)return;const lod=FORCELOD>=0?FORCELOD:(u.kind==='hero'||u.kind==='heroF')?0:HM?(d2<HNEAR2?0:d2<HFAR2?1:2):d2<NEAR2*k2?0:d2<FAR2*k2?1:2;R3PROF.ld[lod]++;const fl=clamp(1-(T3()-u.hitT)/.12,0,1);if(rows+2>GL.btRows){u.dot=true;return;}/* past what the bone texture holds: drawn as a dot */
+    const MM=AKAM&&u.HW&&!(u.side===1&&u.style)&&AKAM[u.kind];
+    const V2=MM&&!M2OFF&&MOUNT2[u.kind];
+    if(V2){if(rows+3>GL.btRows){u.dot=true;return;}const V=V2;mount2Mats(u,V,BT,rows*512);
+      for(const [P,r] of (u.noRider?[[V.h,rows]]:[[V.h,rows],[V.r,rows+1]])){const ml=lod===1&&!P.tex1?2:lod;addA(P.lods[ml],r,fl,ml===1?P.tex1:P.tex);}rows+=2;return;}
+    if(MM){akaMats(u,BT,rows*512,MM);const E=u.side===1&&AKAM['E'+u.kind];
       const t1=lod===1?(E?E.texE1:MM.tex1):null,ml=lod===1&&!t1&&MM.lods[1].baked?2:lod;// the middle model needs its own texture: the far one until it has loaded
       addA(E?(ml?E.lodsE[ml]:MM.lods[0]):MM.lods[ml],rows,fl,ml===1&&t1?t1:E?E.texE:MM.tex);rows++;return;}
     const sty=FSTY||u.side===1&&u.style,FM=FOOTM&&!u.k.horse&&(sty?FOOTM[sty+'_'+u.kind]:FOOTM[u.kind]);// Gaya/Ainu: their own models where there is one (gaya_sword, ainu_archer), else the built-in figure
     if(FM){const sd=u.side===1?1:0;footMats(u,FM,BT,rows*512);const t1=lod===1&&FM.tex1?FM.tex1[sd]:null,ml=lod===1&&FM.tex1&&!t1?2:lod;addA(FM.lods[ml][sd],rows,fl,ml===1&&t1?t1:FM.tex[sd]);rows++;return;}
     const pm=pupMesh(u);
     BT.set(u.B,rows*512);add(pm.h[lod],rows,fl,pm.lac);rows++;if(u.k.horse){BT.set(u.HB.subarray(0,NHO*16),rows*512);add(pm.o[lod],rows,fl,pm.lac);rows++;}};
-  for(const u of PUP.values())each(u);for(const u of DEAD)each(u);
+  for(const u of PUP.values())each(u);for(const u of DEAD)each(u);if(MNTV.h)each(MNTV.h);
   if(!rows)return;
   gl.activeTexture(gl.TEXTURE3);gl.bindTexture(gl.TEXTURE_2D,GL.bt);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,512,(rows+3)>>2,gl.RGBA,gl.FLOAT,BT,0);gl.activeTexture(gl.TEXTURE0);
   setCommon(pk);gl.uniform1i(pk.u.uBT,3);gl.disable(gl.CULL_FACE);
@@ -5465,7 +5606,7 @@ function drawSoldiers(){const pk=GL.prog.sk;let rows=0;const G=new Map(),add=(me
   gl.enable(gl.CULL_FACE);}
 // pose: every frame up close, more coarsely further off, within a per-frame budget
 let VISN=0,VISK=1,FORCELOD=-1;
-function poseAll(dt){VISK=VISN?clamp(Math.sqrt([25,110,700][QUAL]/VISN),.35,1):1;VISN=0;let budget=[60,110,170][QUAL],used=0;const all=[...PUP.values(),...DEAD],N=all.length,st=N?FRAME%N:0;
+function poseAll(dt){VISK=VISN?clamp(Math.sqrt([25,110,700][QUAL]/VISN),.35,1):1;VISN=0;let budget=[60,110,170][QUAL],used=0;const all=[...PUP.values(),...DEAD];if(MNTV.h)all.push(MNTV.h);const N=all.length,st=N?FRAME%N:0;
   for(let ii=0;ii<N;ii++){const u=all[(ii+st)%N];const fogged=u.side===1&&FOG&&u.alive&&!visAt(toPX(u.x),toPY(u.z));
     u.vis=!fogged&&onScreen(u.x,u.y+1,u.z,3);if(!u.vis){u.pacc=(u.pacc||0)+dt;continue;}VISN++;
     if(!u.alive&&u.deadT>=3&&u.deadT<=29&&u.posed)continue;
@@ -5672,13 +5813,14 @@ function home3(){cam.x=HQP[0].x;cam.z=clamp(sw/(Math.min(W,520)*.62),fitZ*.6,ZMA
 // only while the mode is on: leaving it puts the 512px ones back and frees the big ones.
 let HITEX=null,HIBUSY=false;
 let HSKIN=0;
-function heroSkin(){if(HSKIN||!gl)return;HSKIN=1;loadModel('hero3d.js','HERO3D',()=>{const D=window.HERO3D;if(!D)return;
-  const put=()=>{const M=AKAM&&AKAM.hero,F=FOOTM&&FOOTM.heroF;if(!M||!F){setTimeout(put,500);return;}
-    texFrom(D.mount.tex,t=>{M.tex=t;});if(D.mount.tex1)texFrom(D.mount.tex1,t=>{M.tex1=t;});
-    texFrom(D.foot.tex,t=>{F.tex=[t,t];if(F.texLo)F.texLo=[t,t];});if(D.foot.tex1)texFrom(D.foot.tex1,t=>{F.tex1=[t,t];});
+function heroSkin(){if(HSKIN||!gl)return;HSKIN=1;loadModel('hero3d.js','HERO3D',()=>{const D=window.HERO3D;if(!D||!D.mount2)return;
+  // the general's own colours (tools/hero_skin2.py): navy armour on a chestnut horse; on foot, navy and white
+  const put=()=>{const M=MOUNT2.hero,F=FOOTM&&FOOTM.heroF;if(!M||!F){setTimeout(put,500);return;}
+    for(const [nm,P] of [['horse',M.h],['rider',M.r]]){texFrom(D.mount2[nm].tex,t=>{P.tex=t;});texFrom(D.mount2[nm].tex1,t=>{P.tex1=t;});}
+    texFrom(D.foot.tex,t=>{F.tex=[t,t];});texFrom(D.foot.tex1,t=>{F.tex1=[t,t];});
     setTimeout(()=>{window.HERO3D=null;},3000);};put();});}
 // (only at the high 画質 setting; kept through pauses for orders, freed when the battle ends)
-function hiTex(want){if(!gl||!FOOTM)return;if(want)heroSkin();
+function hiTex(want){if(want)heroSkin();return;/* the 1024px soldier textures (foot3d_hi.js) were painted for the old models' layout: not used (the new 512px ones are taken from the original models) */if(!gl||!FOOTM)return;if(want)heroSkin();
   if(HITEX&&(want==='free'||HITEX.S!==S)){for(const[kind,a]of HITEX){if(kind==='S')continue;const M=FOOTM[kind];if(M&&M.texLo)M.tex=M.texLo;for(const t of a)if(t)gl.deleteTexture(t);}HITEX=null;}
   if(!want||want==='free'){if(HITEX)for(const[kind]of HITEX){const M=FOOTM[kind];if(M&&M.texLo)M.tex=M.texLo;}return;}
   if(QUAL<2)return;
@@ -6687,7 +6829,7 @@ function applyLang(){
   document.querySelectorAll('.ub').forEach(b=>{const kd=b.id.slice(3),n=b.querySelector('.nm');if(n)n.textContent=kd==='cmd'?TT('指揮','Command'):nm(K[kd]);});
   try{if(S){updateButtons();hud();}else{$('#lv').textContent=TT('第1陣','Battle 1');$('#phase').textContent=TT('陣地構築','Deploy');$('#rate').textContent=TT('+8.0/秒','+8.0/s');$('#modeBtn').textContent=TT('全軍突撃','All attack');$('#startBtn').innerHTML='<i class="ico ico-saihai"></i><span>'+TT('開戦する','Start battle')+'</span>';}}catch(e){}
 }
-const APP_VER='3D-2026.12.07-4';
+const APP_VER='3D-2026.12.11-4';
 // brush-written labels on the home screen (Japanese only): images of the calligraphy, text kept for screen readers
 function BW(k,t){return`<span class="wimg w-${k}" role="img" aria-label="${t}"></span>`;}
 function WT(k,ja,en){return EN()?en:BW(k,ja);}
@@ -7454,7 +7596,7 @@ function frame(now){
   const dt=Math.min(.05,(now-last)/1000);last=now;
   try{if(running&&S&&!S.halt)for(let i=0;i<S.speed;i++)step(dt);}catch(e){console.error(e);if(!errShown){errShown=1;toast(TT('不具合が起きました（'+e.message+'）。ゲームは続けられます','Something went wrong ('+e.message+'). You can keep playing'));}}
   try{render();}catch(e){console.error(e);}
-  try{hudT-=dt;if(hudT<=0){hudT=.1;hud();heroHud();const hb=$('#heroBtn');if(hb)hb.hidden=!(S&&S.phase==='battle'&&!S.over&&R3.on()&&!HERO.on);if(HERO.on&&(!S||S.over||!S.hero||!R3.on())){HERO.on=false;heroUI(false);R3.hiTex('free');}}
+  try{hudT-=dt;if(hudT<=0){hudT=.1;hud();heroHud();const hb=$('#heroBtn');if(hb)hb.hidden=!(R3&&R3.on()&&S&&!S.over);/* 武将モード: back (v99) — the units it shows up close are now the rebuilt models with baked motions */if(HERO.on&&(!S||S.over||!S.hero||!R3.on())){HERO.on=false;heroUI(false);R3.hiTex('free');}}
   miniT-=dt;if(miniT<=0){miniT=.25;renderMini();}
   if(running&&S&&!S.over){midT-=dt;if(midT<=0){midT=15;saveMid();}}}catch(e){console.error(e);}
 }
