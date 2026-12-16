@@ -1,13 +1,13 @@
 // 武家合戦3D: plays from the copy saved on the phone first; only a genuine, complete game page from the server updates it.
 // Same site as the original 武家合戦, so: only delete our own old caches (buke-keep3d-*), never the original's.
-const CACHE='buke-keep3d-v143';
+const CACHE='buke-keep3d-v145';
 const CORE=['index.html','gfx.js','gfx3d.js','mount3d.js','hero3d.js','foot3d.js','bld3d.js','manifest.webmanifest?v=143','icon-plain-v143-192.png','icon-plain-v143-512.png'];
 const MARK='name="app-id" content="buke-kassen-3d"';
 self.addEventListener('install',e=>{e.waitUntil((async()=>{
   const c=await caches.open(CACHE);
   await c.addAll(CORE.map(u=>new Request(new URL(u,self.registration.scope),{cache:'reload'})));
   const html=await (await c.match('index.html')).text();
-  if(!html.includes(MARK)||!html.includes("APP_VER='v143'"))throw Error('Incomplete game release');
+  if(!html.includes(MARK)||!html.includes("APP_VER='v145'"))throw Error('Incomplete game release');
   await self.skipWaiting();
 })());});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE&&k.startsWith('buke-keep3d-')).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});
@@ -17,7 +17,7 @@ const mine=()=>caches.open(CACHE);
 async function freshGame(req){
   try{const r=await fetch(req,{cache:'no-store'});if(!r.ok||r.redirected)return null;const t=await r.clone().text();
     if(t.length<50000||!t.includes(MARK))return null;const c=await mine();
-    if(!t.includes("APP_VER='v143'")){await self.registration.update();return null;}
+    if(!t.includes("APP_VER='v145'")){await self.registration.update();return null;}
     const old=await c.match('index.html');const was=old?await old.text():null;
     await c.put('index.html',r.clone());
     if(was!==null&&was!==t){UPDATED=true;const cs=await self.clients.matchAll({type:'window'});cs.forEach(cl=>cl.postMessage({type:'buke-updated'}));}
