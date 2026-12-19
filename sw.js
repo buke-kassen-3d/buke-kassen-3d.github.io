@@ -1,43 +1,114 @@
-// 武家合戦3D: plays from the copy saved on the phone first; only a genuine, complete game page from the server updates it.
-// Same site as the original 武家合戦, so: only delete our own old caches (buke-keep3d-*), never the original's.
-const CACHE='buke-keep3d-v145';
-const CORE=['index.html','gfx.js','gfx3d.js','mount3d.js','hero3d.js','foot3d.js','bld3d.js','manifest.webmanifest?v=143','icon-plain-v143-192.png','icon-plain-v143-512.png'];
+// Install the game before replacing the running copy. A missing shortcut icon isn't a game failure.
+const VER='v151',PREFIX='buke-keep3d-',CACHE=PREFIX+VER,BASE=self.registration.scope;
 const MARK='name="app-id" content="buke-kassen-3d"';
-self.addEventListener('install',e=>{e.waitUntil((async()=>{
-  const c=await caches.open(CACHE);
-  await c.addAll(CORE.map(u=>new Request(new URL(u,self.registration.scope),{cache:'reload'})));
-  const html=await (await c.match('index.html')).text();
-  if(!html.includes(MARK)||!html.includes("APP_VER='v145'"))throw Error('Incomplete game release');
-  await self.skipWaiting();
-})());});
-self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE&&k.startsWith('buke-keep3d-')).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});
-let UPDATED=false;
-self.addEventListener('message',e=>{if(e.data==='buke-check'&&UPDATED&&e.source)e.source.postMessage({type:'buke-updated'});});
+const MODELS={
+  "bld3d.js": "dc7274f7c2d8ae23662769cfab3a9396be286059422c3c210ecec7c0e7792722",
+  "foot3d.js": "015bd5f8c83540332858da010002ddb2c63f69b179faf80334ddb83de86b9465",
+  "gfx.js": "920412fa8226384150ecf31ca4becff6b9767dce6f5a2b75b0711ab01de1fc3a",
+  "gfx3d.js": "399c9d5a9a4299c21e9ce20e9dc165b50a41e38619b25ffa50cf7b947a1e2a46",
+  "hero3d.js": "4b8ea2c56e7d6d547020ee896e6b53fc4d79a4aadf7d568e69c7917879eac15f",
+  "mount3d.js": "cf38baf7977ea19bad84cc26a39b9d28b6752b8c637b1d6b7c0953935afd886b"
+};
+const EXTRAS=['manifest.webmanifest?v=143','icon-plain-v143-192.png','icon-plain-v143-512.png'];
+const url=name=>new URL(name,BASE).href;
 const mine=()=>caches.open(CACHE);
-async function freshGame(req){
-  try{const r=await fetch(req,{cache:'no-store'});if(!r.ok||r.redirected)return null;const t=await r.clone().text();
-    if(t.length<50000||!t.includes(MARK))return null;const c=await mine();
-    if(!t.includes("APP_VER='v145'")){await self.registration.update();return null;}
-    const old=await c.match('index.html');const was=old?await old.text():null;
-    await c.put('index.html',r.clone());
-    if(was!==null&&was!==t){UPDATED=true;const cs=await self.clients.matchAll({type:'window'});cs.forEach(cl=>cl.postMessage({type:'buke-updated'}));}
-    return r;}catch(e){return null;}
+const version=t=>t.length>50000&&t.slice(0,4096).includes(MARK)&&t.slice(0,4096).includes('rel="manifest"')&&t.trimEnd().endsWith('</html>')&&t.match(/const APP_VER='(v\d+)'/)?.[1];
+async function download(name,ms=16000){
+  const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),ms);
+  try{
+    const r=await fetch(url(name),{cache:'no-store',signal:ac.signal});
+    if(!r.ok||r.redirected)throw Error(name+' HTTP '+r.status);
+    return {r,bytes:await r.clone().arrayBuffer()};
+  }finally{clearTimeout(timer);}
 }
-self.addEventListener('fetch',e=>{
-  const r=e.request;if(r.method!=='GET')return;const u=new URL(r.url);
-  // Existing shortcuts can still ask for a retired URL. Never fetch or cache its old artwork.
-  if(u.href.startsWith(self.registration.scope)){
-    const path=u.pathname.slice(new URL(self.registration.scope).pathname.length);
-    const old=/^icon-maskable(?:-[^/]+)?-(192|512)\.png$/i.exec(path);
-    const asset=old?'icon-plain-v143-'+old[1]+'.png':path==='manifest.webmanifest'?'manifest.webmanifest?v=143':null;
-    if(asset){e.respondWith(mine().then(c=>c.match(asset)).then(hit=>hit||fetch(new URL(asset,self.registration.scope))));return;}
+async function page(){
+  let error;
+  for(const path of ['index.html','./']){
+    try{
+      const {r,bytes}=await download(path+'?u='+Date.now());
+      if(version(new TextDecoder().decode(bytes))===VER)return r;
+      error='version';
+    }catch(e){error=error||'index.html';}
   }
-  if(u.searchParams.has('u'))return;// the update button asks the server directly
-  if(r.mode==='navigate'&&(u.pathname===new URL('index.html',self.registration.scope).pathname||u.pathname===new URL(self.registration.scope).pathname)){
-    e.respondWith((async()=>{const hit=await (await mine()).match('index.html');
-      if(hit){e.waitUntil(freshGame(r));return hit;}
-      return (await freshGame(r))||fetch(r);})());return;}
-  if(u.origin===location.origin||/fonts\.(googleapis|gstatic)\.com$/.test(u.hostname)){
-    e.respondWith(mine().then(c=>c.match(r)).then(hit=>hit||fetch(r).then(res=>{if(res&&(res.ok||res.type==='opaque')){const cp=res.clone();mine().then(c=>c.put(r,cp));}return res;}).catch(()=>hit)));
+  throw Error(error);
+}
+async function digest(bytes){
+  const sum=await crypto.subtle.digest('SHA-256',bytes);
+  return Array.from(new Uint8Array(sum),v=>v.toString(16).padStart(2,'0')).join('');
+}
+async function installGame(){
+  const cache=await mine();
+  const previous=(await caches.keys()).filter(n=>n.startsWith(PREFIX)&&n!==CACHE).reverse();
+  // Reuse only the exact bytes expected by this release, scoped to this Pages directory.
+  async function asset(name,hash){
+    for(const key of previous){
+      const old=await caches.match(url(name),{cacheName:key});
+      if(old?.ok&&(!hash||await digest(await old.clone().arrayBuffer())===hash))return old;
+    }
+    const {r,bytes}=await download(name+(hash?'?u='+VER:''),hash?22000:5000);
+    if(hash&&await digest(bytes)!==hash)throw Error(name);
+    return r;
   }
+  let file='index.html';
+  try{
+    const html=await page();
+    const files=Object.entries(MODELS);
+    for(let i=0;i<files.length;i+=2){
+      const pair=files.slice(i,i+2);
+      const jobs=await Promise.allSettled(pair.map(async([name,hash])=>cache.put(url(name),await asset(name,hash))));
+      const j=jobs.findIndex(a=>a.status==='rejected');
+      if(j>=0){file=pair[j][0];throw jobs[j].reason;}
+    }
+    // A valid cached index is the completion marker used by earlier versions.
+    file='index.html';await cache.put(url(file),html);
+    await Promise.allSettled(EXTRAS.map(async name=>cache.put(url(name),await asset(name))));
+    await self.skipWaiting();
+  }catch(e){
+    const reason=e.name==='QuotaExceededError'?'quota':e.message==='version'?'version':file;
+    const clients=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+    for(const client of clients)if(client.url.startsWith(BASE))client.postMessage({type:'buke-failed',version:VER,reason});
+    throw e;
+  }
+}
+self.addEventListener('install',event=>event.waitUntil(installGame()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+  await self.clients.claim();
+  for(const name of await caches.keys()){
+    if(name===CACHE||!name.startsWith(PREFIX))continue;
+    const old=await caches.open(name);
+    if(await old.match(url('index.html')))await caches.delete(name);
+  }
+})()));
+self.addEventListener('message',event=>{
+  if(event.data==='buke-version'&&event.ports[0])event.ports[0].postMessage(VER);
+});
+self.addEventListener('fetch',event=>{
+  const req=event.request;if(req.method!=='GET')return;
+  if(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(req.url)){
+    event.respondWith((async()=>{
+      const cache=await mine(),hit=await cache.match(req);
+      if(hit)return hit;
+      const res=await fetch(req);
+      if(res.ok||res.type==='opaque')await cache.put(req,res.clone()).catch(()=>{});
+      return res;
+    })());
+    return;
+  }
+  if(!req.url.startsWith(BASE))return;
+  const u=new URL(req.url);if(u.searchParams.has('u'))return;
+  const path=u.pathname.slice(new URL(BASE).pathname.length);
+  if(req.mode==='navigate'&&(!path||path==='index.html')){
+    event.respondWith(mine().then(c=>c.match(url('index.html'))).then(hit=>hit||fetch(req)));
+    return;
+  }
+  const old=/^icon-maskable(?:-[^/]+)?-(192|512)\.png$/i.exec(path);
+  const name=old?'icon-plain-v143-'+old[1]+'.png':path==='manifest.webmanifest'?EXTRAS[0]:path;
+  if(!Object.prototype.hasOwnProperty.call(MODELS,name)&&!EXTRAS.includes(name))return;
+  event.respondWith((async()=>{
+    const cache=await mine(),key=url(name),hit=await cache.match(key);
+    if(hit)return hit;
+    const r=await fetch(key);
+    if(r.ok&&!r.redirected)await cache.put(key,r.clone()).catch(()=>{});
+    return r;
+  })());
 });
