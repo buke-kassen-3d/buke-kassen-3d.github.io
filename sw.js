@@ -1,5 +1,5 @@
 // Install the game before replacing the running copy. A missing shortcut icon isn't a game failure.
-const VER='v151',PREFIX='buke-keep3d-',CACHE=PREFIX+VER,BASE=self.registration.scope;
+const VER='v153',PREFIX='buke-keep3d-',CACHE=PREFIX+VER,BASE=self.registration.scope;
 const MARK='name="app-id" content="buke-kassen-3d"';
 const MODELS={
   "bld3d.js": "dc7274f7c2d8ae23662769cfab3a9396be286059422c3c210ecec7c0e7792722",
