@@ -1,5 +1,5 @@
 // Install the game before replacing the running copy. A missing shortcut icon isn't a game failure.
-const VER='v174',PREFIX='buke-keep3d-',CACHE=PREFIX+VER,BASE=self.registration.scope;
+const VER='v175',PREFIX='buke-keep3d-',CACHE=PREFIX+VER,BASE=self.registration.scope;
 const MARK='name="app-id" content="buke-kassen-3d"';
 const MODELS={
   "bld3d.js": "dc7274f7c2d8ae23662769cfab3a9396be286059422c3c210ecec7c0e7792722",
@@ -9,7 +9,7 @@ const MODELS={
   "hero3d.js": "4b8ea2c56e7d6d547020ee896e6b53fc4d79a4aadf7d568e69c7917879eac15f",
   "mount3d.js": "cf38baf7977ea19bad84cc26a39b9d28b6752b8c637b1d6b7c0953935afd886b"
 };
-const EXTRAS=['manifest.webmanifest?v=174','icon-plain-v143-192.png','icon-plain-v143-512.png'];
+const EXTRAS=['manifest.webmanifest?v=175','icon-full-v175-192.png','icon-full-v175-512.png'];
 const url=name=>new URL(name,BASE).href;
 const mine=()=>caches.open(CACHE);
 const version=t=>t.length>50000&&t.slice(0,4096).includes(MARK)&&t.slice(0,4096).includes('rel="manifest"')&&t.trimEnd().endsWith('</html>')&&t.match(/const APP_VER='(v\d+)'/)?.[1];
@@ -101,8 +101,8 @@ self.addEventListener('fetch',event=>{
     event.respondWith(mine().then(c=>c.match(url('index.html'))).then(hit=>hit||fetch(req)));
     return;
   }
-  const old=/^icon-maskable(?:-[^/]+)?-(192|512)\.png$/i.exec(path);
-  const name=old?'icon-plain-v143-'+old[1]+'.png':path==='manifest.webmanifest'?EXTRAS[0]:path;
+  const old=/^icon-(?:maskable|plain)(?:-[^/]+)?-(192|512)\.png$/i.exec(path);
+  const name=old?'icon-full-v175-'+old[1]+'.png':path==='manifest.webmanifest'?EXTRAS[0]:path;
   if(!Object.prototype.hasOwnProperty.call(MODELS,name)&&!EXTRAS.includes(name))return;
   event.respondWith((async()=>{
     const cache=await mine(),key=url(name),hit=await cache.match(key);
