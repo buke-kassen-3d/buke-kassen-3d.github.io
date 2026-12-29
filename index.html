@@ -6,14 +6,14 @@
 <meta name="theme-color" content="#141817">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>武家合戦3D v178</title>
+<title>武家合戦3D v180</title>
 <meta name="app-id" content="buke-kassen-3d">
 <meta name="description" content="武士と足軽、千の兵を丸で囲んで指揮する戦国合戦ゲーム。家紋を掲げ、関東から国を攻め取り天下統一をめざせ。">
 <meta property="og:type" content="website">
 <meta property="og:title" content="武家合戦3D">
 <meta property="og:description" content="千の兵を率いて、敵の本陣を落とせ。スマホでそのまま遊べる戦国合戦ゲーム。">
 <meta property="og:image" content="icon-full-v175-512.png">
-<link rel="manifest" href="manifest.webmanifest?v=178">
+<link rel="manifest" href="manifest.webmanifest?v=180">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-full-v175-192.png">
 <link rel="apple-touch-icon" href="icon-full-v175-192.png">
 <meta name="apple-mobile-web-app-title" content="武家合戦3D">
@@ -500,6 +500,23 @@ body.heroOn #toast{left:10px;transform:none;bottom:12px;max-width:calc(100% - 19
 #genBar b{min-width:0;overflow-wrap:anywhere}
 #genBar .cb{flex:none;padding-inline:clamp(6px,2.1vw,14px);font-size:13px}
 #tut,#ask3d>div{max-height:calc(100% - 16px);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y}
+#ov #krPanel{gap:9px}
+#krPanel h2{font-size:clamp(20px,6vw,25px)}
+#krPanel label{font-size:14px}
+#krPanel .krEdit{display:grid;grid-template-columns:50px 1fr 50px;gap:8px}
+#krPanel .krEdit button{font-size:21px}
+#krCount{width:100%;height:44px;appearance:textfield;background:var(--panel2);color:var(--paper);font-family:inherit;font-size:21px;font-weight:700;border:1px solid var(--line);border-radius:7px;text-align:center}
+#krCount::-webkit-inner-spin-button,#krCount::-webkit-outer-spin-button{appearance:none;margin:0}
+#krRange{width:100%;height:36px;margin:0;accent-color:var(--kin);touch-action:pan-y}
+#krPanel #krLeft{color:var(--paper);font-weight:700}
+#krPanel #krLeft.empty{color:var(--kin)}
+#krPanel #krMix{min-height:1.6em}
+#krPanel .big:disabled{opacity:.45}
+@media(max-height:480px) and (orientation:landscape){
+ #ov #krPanel{display:grid;grid-template-columns:1fr 1fr;gap:7px 14px;max-width:650px;align-items:center}
+ #krPanel #krRange,#krPanel #krLeft{grid-column:1}
+ #krPanel #krMix{line-height:1.3}
+}
 #ov .ktbk button{flex:none;gap:3px;padding-inline:10px}
 #side .ctrl .cb{height:auto;min-height:34px;padding:4px 2px;line-height:1.18;min-width:0;overflow-wrap:anywhere}
 #side .ub{min-width:0}
@@ -2653,6 +2670,7 @@ function step(dt){
   else S.battleT+=dt;
   if(S.kt){ktTick();if(S.over)return;}
   buildGrid();
+  if(S.ktSim)ktSimOrders();
   S.fogT-=dt;if(S.fogT<=0){S.fogT=.3;computeFog();}
   if(S.fieldsDirty&&(!(S.excavateUntil>S.t)||!(S.excavateBy>S.t)))refreshRoutes();
   if(S.intel.length&&S.t-S.intel[0].t>70)S.intel=S.intel.filter(i=>S.t-i.t<=70);
@@ -2903,7 +2921,7 @@ function staffWorks(){
 function campThreat(h,r,landOnly=false){
   const cells=new Map(),last=MODE==='local'?80:150;
   let nearest=null;
-  queryG(gridS[0],h.x,h.y,r,u=>{
+  queryG(gridS[1-h.side],h.x,h.y,r,u=>{
     if(u.k.build||u.hp<=0||u.boarded||landOnly&&u.k.ship)return;
     const d=Math.hypot(u.x-h.x,u.y-h.y);if(d>=r)return;
     if(!nearest||d<nearest.d)nearest={u,d};
@@ -3311,11 +3329,11 @@ function coreSlots(H){const r0=(S.hq[1]&&S.hq[1].k.r||24)+12,rM=(MODE==='local'?
 function corePost(u,H){const L=S.coreSlots||(S.coreSlots=coreSlots(H));
   while(S.postIndex<L.length){const sl=L[S.postIndex++],o=sl.u;if(o&&o.hp>0&&o.core===2&&o!==u)continue;sl.u=u;return[sl.x,sl.y];}return null;}
 // Commit squads once per approach. A moving target changes the order, not the roster.
-function sortieSize(th,d){
+function sortieSize(th,d,side=0){
   if(d<(MODE==='local'?80:S.kt?210:150))return 4;
   let n=0;
   const radius=MODE==='local'?76:145;
-  queryG(gridS[0],th.x,th.y,radius,o=>{
+  queryG(gridS[side],th.x,th.y,radius,o=>{
     if(n>=50||o.k.build||o.boarded||o.hp<=0)return;
     if((o.x-th.x)**2+(o.y-th.y)**2<=radius*radius)n++;
   });
@@ -3379,7 +3397,7 @@ function directSortie(p,th){
   p.x=th.x;p.y=th.y;
   const cols=Math.max(3,Math.min(19,Math.ceil(Math.sqrt(p.men.length*1.6))));
   const a=Math.atan2(th.y-p.h.y,th.x-p.h.x),dx=Math.cos(a),dy=Math.sin(a);
-  const wing=S.commander===KT_STYLES.T&&p.current>=2&&p.current<4&&p.men.length>=45&&!p.wrapped?wingRoute(p.h,th,158):null;
+  const wing=p.h.side===1&&S.commander===KT_STYLES.T&&p.current>=2&&p.current<4&&p.men.length>=45&&!p.wrapped?wingRoute(p.h,th,158):null;
   if(wing)p.wrapped=true;
   let i=0;
   for(const u of p.men){
@@ -9391,7 +9409,7 @@ const AU={ctx:null,last:{},
     this.apply();Music.start();
   },
   apply(){if(!this.ctx)return;this.sfx.gain.value=SAVE.sound?.6:0;this.bgm.gain.setTargetAtTime(SAVE.music?.3:0,this.ctx.currentTime,.018);},
-  ok(name,gap){
+  ok(name,gap){if(S?.ktSim)return false;
     if(!this.ctx||!SAVE.sound||this.ctx.state!=='running')return false;
     const t=this.ctx.currentTime;if(this.last[name]&&t-this.last[name]<gap)return false;this.last[name]=t;return true;
   }
@@ -9642,7 +9660,7 @@ const KT_COST={sword:1,spear:1,archer:1.2,eng:1.2,cav:1.6,hcav:2,aka:8};// rice 
 const KT_KINDS=['sword','spear','archer','cav','hcav','aka','eng'];
 const KT_SEA=[['安房','相模'],['佐渡','越後'],['淡路','播磨'],['淡路','阿波'],['淡路','摂津'],['讃岐','備前'],['伊予','安芸'],['豊後','伊予'],['筑前','長門'],['金官','筑前'],['後志','陸奥'],['能登','越中']];
 const KT_SPEEDS=[0,1,4,16];// days per second on the map
-const KT_PW={sword:1,spear:1,archer:1.1,eng:.6,cav:1.7,hcav:1.9,aka:3.2};// fighting worth, for battles left to the garrison
+
 const KT_FARM=[20,30,40,55,70,85,100,120,140,160];
 const KT_FIRST_RAID=120;// The first possible attack is at the start of month five.
 // an enemy soldier inside your camp (looked up at most twice a second, except when placing)
@@ -9851,14 +9869,13 @@ function ktEvent(){const E=KTV.event,kt=SAVE.kt,el=$('#ktE');if(!E||!el)return;k
   const G=kt.own[E.to].g,n=ktSum(E.g),gn=ktSum(G);
   if(!gn){// nobody holds it: it falls at once
     if(kt.en[E.from])ktAdd(kt.en[E.from].g,E.g,-1);ktLose(E.to,E.from,E.g,{});KTV.event=null;el.hidden=true;ktColours();ktRefresh();ktMsg(TT(`守る兵のいない${pn(E.to)}が${pn(E.from)}の軍に取られた`,`${pn(E.to)}, left unguarded, fell to ${pn(E.from)}`));return;}
-  const backs=Object.keys(kt.own).filter(q=>q!==E.to&&ktSum(kt.own[q].g)&&ktRoute(q,E.to)!=null);E.back=E.back??null;
   el.hidden=false;el.innerHTML=`<h3>${TT('敵襲！','Invasion!')}</h3>
     <p>${TT(`${pn(E.from)}の軍 <b>${n}</b>人が${pn(E.to)}（守り <b>${gn}</b>人）に攻めてきた。`,`An army of <b>${n}</b> from ${pn(E.from)} is marching on ${pn(E.to)} (held by <b>${gn}</b>).`)}</p>
     ${commanderNote(E.from)}<p><small>${ktGroupTxt(E.g)}</small></p>
-    <p><small>${TT('後詰めは合戦中に呼べます。反攻で敵陣に入ると、敵国の留守兵も防衛に加わります。','Up to 2,000 per side. Troops left at home can defend their own camp if breached. Reinforcements can be called in battle.')}</small></p>
-    <div class="ktbtns"><button class="cb hot" id="ktMeet">${TT('迎え撃つ（合戦）','Meet them in battle')}<small>${TT('途中でおまかせ可','Can auto-resolve later')}</small></button><button class="cb" id="ktAuto">${TT('守りに任せる','Leave it to the garrison')}<small>${TT('すぐに結果','result at once')}</small></button></div>`;
+    <p><small>${TT('隣接国の援軍は「後詰めを呼ぶ」で人数を選べます。到着後に参戦します。反攻時は敵の留守兵も守りに加わります。','Choose how many troops to call from neighbors. They join on arrival. Enemy home guards defend against counterattacks.')}</small></p>
+    <div class="ktbtns"><button class="cb hot" id="ktMeet">${TT('迎え撃つ（合戦）','Meet them in battle')}<small>${TT('途中でおまかせ可','Can auto-resolve later')}</small></button><button class="cb" id="ktAuto">${TT('守りに任せる','Leave it to the garrison')}<small>${TT('自動で布陣・防衛','Deploy and defend')}</small></button></div>`;
   $('#ktMeet').onclick=()=>{SFX.click();el.hidden=true;KTV.event=null;ktDefend(E);};
-  $('#ktAuto').onclick=()=>{SFX.click();el.hidden=true;KTV.event=null;const r=ktAuto(E);ktColours();ktRefresh();ktMsg(r);};
+  $('#ktAuto').onclick=()=>{SFX.click();el.hidden=true;KTV.event=null;ktAuto(E);};
   el.scrollTop=0;}
 function ktGameOver(){const el=$('#ktE');if(!el)return;el.hidden=false;el.innerHTML=`<h3>${TT('すべての国を失った','Every province is lost')}</h3><div class="ktbtns"><button class="cb hot" id="ktAgain">${TT('伊豆からやり直す','Start again from Izu')}</button></div>`;
   $('#ktAgain').onclick=()=>{ktNew(false);KTV=null;showKt();};}
@@ -10104,22 +10121,16 @@ function ktMarch(target,from,army){const kt=SAVE.kt,eb=ktEnemyBack(target);
   KT_GO={target,from,bottom:from,top:target,army,calls:[],eArmy:{...kt.en[target].g},eBack:eb,eBackAt:eb?30+ktBattleSec(ktDays(ktLeg(eb.from,target))):0};
   SFX.drums();cancelMid();startLevel(ktLv(target),false,'nation');}
 // meet an invasion: your garrison against their army, on that province's field
-function ktDefend(E){const kt=SAVE.kt;
+function ktDefend(E,auto=false){const kt=SAVE.kt;
   KT_GO={def:1,target:E.to,from:E.to,eFrom:E.from,bottom:E.to,top:E.from,army:{...kt.own[E.to].g},calls:[],eArmy:{...E.g},eBack:null};
-  SFX.drums();cancelMid();startLevel(ktLv(E.to),false,'nation');}
+  const battle=KT_GO;SFX.drums();cancelMid();
+  return startLevel(ktLv(E.to),false,'nation').then(()=>{if(auto&&S?.kt===battle)ktSimBegin();});}
 // a province falls: the attackers hold it, your survivors fall back to the strongest neighbour you still have
 function ktLose(p,from,eg,surv){const kt=SAVE.kt,o=kt.own[p];delete kt.own[p];kt.en[p]={g:{...eg},cd:kt.day+60};
   if(o&&((o.cs&&o.cs.length)||(o.tr&&o.tr.length)||(o.fields&&o.fields.length)))kt.en[p].keep={cs:o.cs||[],tr:o.tr||[],fields:o.fields||[]};// castles and fields wait for you to take it back// the caller takes the army off its home province
   const to=[...ktAdj()[p]].filter(q=>kt.own[q]).sort((a,b)=>ktSum(kt.own[b].g)-ktSum(kt.own[a].g))[0];if(to&&ktSum(surv))ktAdd(kt.own[to].g,surv);
   for(const m of kt.move)if(m.to===p&&kt.own[m.from]){m.to=m.from;m.from=p;}return to;}
-function ktPow(g){let n=0;for(const k in g)n+=(g[k]||0)*(KT_PW[k]||1);return n;}
-function ktScale(g,f){const o={};for(const k in g){const v=Math.round(g[k]*f);if(v>0)o[k]=v;}return o;}
-// left to the garrison: worked out at once (defenders count 1.3 times)
-function ktAuto(E){const kt=SAVE.kt,G=kt.own[E.to].g,r=ktPow(E.g)/(ktPow(G)*1.3)*(.85+Math.random()*.3);
-  if(r<1){const left=ktScale(G,1-.5*r),back=ktScale(E.g,.3);kt.own[E.to].g=ktAdd(left,back);if(kt.en[E.from])ktAdd(kt.en[E.from].g,E.g,-1);save();
-    return TT(`${pn(E.to)}を守り抜いた（帰順 ${ktSum(back)}人を含め守備兵 ${ktSum(left)}人）`,`${pn(E.to)} held with ${ktSum(left)} troops, including ${ktSum(back)} who joined you.`);}
-  const eleft=ktScale(E.g,1-.5/r),surv=ktScale(G,.2);if(kt.en[E.from])ktAdd(kt.en[E.from].g,E.g,-1);const to=ktLose(E.to,E.from,eleft,surv);save();
-  return TT(`${pn(E.to)}を${pn(E.from)}の軍に奪われた${to&&ktSum(surv)?`。生き残り${ktSum(surv)}人が${pn(to)}へ退いた`:''}`,`${pn(E.to)} fell to ${pn(E.from)}${to&&ktSum(surv)?`; ${ktSum(surv)} survivors fell back to ${pn(to)}`:''}`);}
+function ktAuto(E){return ktDefend(E,true);}
 
 /* ---------- the battlefield between two provinces ----------
    A piece of real Japan cut out along the line from your capital (bottom) to the enemy's (top), so the field turns to
@@ -10442,7 +10453,7 @@ function ktOffice(p){const r=ktRegion(p);
   if(r==='北海道')return pdn(p)+'の長';
   return kamiName(p);
 }
-function ktNanori(){const K_=S.kt;if(!K_||EN())return;const p=K_.def?K_.eFrom:K_.target;if(!p)return;
+function ktNanori(){if(S.ktSim)return;const K_=S.kt;if(!K_||EN())return;const p=K_.def?K_.eFrom:K_.target;if(!p)return;
   const who=ktOffice(p);
   const line=K_.def?`我こそは${who}なり！ ${pn(K_.target)}、もらい受ける！`:`我こそは${who}なり！ この国、一歩も通さぬ！`;
   let d=document.getElementById('nanori');if(!d){d=document.createElement('div');d.id='nanori';document.body.appendChild(d);}
@@ -10544,38 +10555,134 @@ function ktEnemyDeploy(build,wGuard=null){const P=wGuard?wGuard.pool:S.epool;let
   const n=Math.min(k.size,P[kind],room);if(spawn(1,kind,x,y,n)){if(wGuard){ktTagWatch(wGuard,kind,n);return true;}P[kind]-=n;S.eOut=(S.eOut||0)+n;if(asGuard)markGuard(SQID-1,[x,y]);}return true;}
 // reinforcements arrive on the battle's own clock (they can be called while you are still deploying)
 function ktCallsTick(){if(!S||!S.kt||S.over)return;const K_=S.kt;
-  for(const c of K_.calls)if(!c.in&&S.t>c.at){c.in=1;ktAdd(S.pool,c.g);(S.ktCalls||(S.ktCalls=[])).push({name:c.from+'国軍',g:{...c.g}});SFX.drums();toast(TT(`後詰めの${c.from}国軍 ${ktSum(c.g)}人が着いた！ 下のボタンから出せる`,`${c.from} Army of ${ktSum(c.g)} has arrived! Place them from the buttons below`));updateButtons();}}
+  for(const c of K_.calls)if(!c.in&&S.t>=c.at){c.in=1;ktAdd(S.pool,c.g);(S.ktCalls||(S.ktCalls=[])).push({name:c.from+'国軍',g:{...c.g}});SFX.drums();toast(TT(`後詰めの${c.from}国軍 ${ktSum(c.g)}人が着いた！ 下のボタンから出せる`,`${c.from} Army of ${ktSum(c.g)} has arrived! Place them from the buttons below`));updateButtons();}}
 function ktTick(){ktCallsTick();if(!S||!S.kt||S.phase!=='battle'||S.over)return;const K_=S.kt;ktWatchTick(K_);
   if(K_.eBack&&!K_.eBackIn&&S.battleT>K_.eBackAt){K_.eBackIn=1;ktAdd(S.epool,K_.eBack.g);SFX.drums();toast(TT(`敵の後詰め、${K_.eBack.from}国軍 ${ktSum(K_.eBack.g)}人が駆けつけた！`,`${ktSum(K_.eBack.g)} enemy reinforcements arrive from ${pn(K_.eBack.from)}!`));}
   if(K_.def&&!K_.cHint&&S.battleT>8){K_.cHint=1;toast(TT(`敵陣を落とせば、逆に${pn(K_.eFrom)}を攻め取れる`,`Break the enemy camp and ${pn(K_.eFrom)} is yours in turn`));}
   // everyone on one side gone (and nobody left to place or on the way): that side has lost
   K_.chkT=(K_.chkT||0)+1;if(K_.chkT%30===0&&S.battleT>5){ 
-    let e=ktSum(ktAlive(1))+ktSum(S.epool)+(K_.eBack&&!K_.eBackIn?1:0),m=ktSum(ktAlive(0))+ktSum(S.pool)+K_.calls.filter(c=>!c.in).length;
+    let e=ktSum(ktAlive(1))+ktSum(S.epool)+(K_.eBack&&!K_.eBackIn?1:0),m=ktSum(ktAlive(0))+ktSum(S.pool);
+    // An army en route postpones elimination, without counting as a defender.
+    const waiting=K_.calls.some(c=>!c.in);
     // The raid can continue while the counterattack is in progress. Home troops alone
     // cannot prolong a failed expedition once the opponent has withdrawn.
     const w=K_.watch;
     if(w){
-      if(w.side&&!e&&(ktRaided(1)||ktNearCamp()))e=ktSum(ktAlive(1,true))+ktSum(w.pool);
+      if(!S.ktSim&&w.side&&!e&&(ktRaided(1)||ktNearCamp()))e=ktSum(ktAlive(1,true))+ktSum(w.pool);
       if(!w.side&&!m&&ktRaided(0))m=ktSum(ktAlive(0,true))+ktSum(w.pool);
     }
-    if(!e&&m&&K_.def&&S.hq[1].hp>0&&ktNearCamp()){if(!K_.cTold){K_.cTold=1;SFX.drums();toast(TT(`敵の軍は尽きた！ このまま敵陣を落とせば${pn(K_.eFrom)}を攻め取れる`,`The enemy army is spent! Take its camp and ${pn(K_.eFrom)} is yours`));}return;}
-    if(!e){toast(K_.def?TT('敵の侵攻を退けました','The invasion was repelled.'):TT('敵の兵はもういない！','The enemy army is gone!'));endGame(true);return;}if(!m){endGame(false);return;}}
+    if(!S.ktSim&&!e&&(m||waiting)&&K_.def&&S.hq[1].hp>0&&ktNearCamp()){if(!K_.cTold){K_.cTold=1;SFX.drums();toast(TT(`敵の軍は尽きた！ このまま敵陣を落とせば${pn(K_.eFrom)}を攻め取れる`,`The enemy army is spent! Take its camp and ${pn(K_.eFrom)} is yours`));}return;}
+    if(!e){toast(K_.def?TT('敵の侵攻を退けました','The invasion was repelled.'):TT('敵の兵はもういない！','The enemy army is gone!'));endGame(true);return;}if(!m&&!waiting){endGame(false);return;}}
   }
-// who can still come: each of your provinces once (half its troops, up to 300), arriving sooner from nearer
-function ktBackOpts(){const kt=SAVE.kt,K_=S.kt;if(!K_.opts){K_.opts=[];for(const q in kt.own){const g={...kt.own[q].g};if(q===K_.from)ktAdd(g,K_.army,-1);const n=ktSum(g);if(!n)continue;
-    const km=ktRoute(q,K_.target);if(km==null)continue;const f=Math.min(.5,300/n),send={};for(const k in g){const v=Math.floor(g[k]*f);if(v)send[k]=v;}if(!ktSum(send))continue;
-    K_.opts.push({from:q,g:send,sec:ktBattleSec(ktDays(km))});}K_.opts.sort((a,b)=>a.sec-b.sec);}
-  return K_.opts.filter(o=>!(K_.watch&&o.from===K_.from)&&!K_.calls.some(c=>c.from===o.from));}
+// The defending province's own garrison is already in army. Neighboring armies
+// remain at home until explicitly called and are credited only on arrival.
+function ktBackOpts(){
+  const kt=SAVE.kt,b=S.kt;
+  if(!b.opts){
+    const adjacent=b.def?ktAdj()[b.target]:null;
+    b.opts=[];
+    for(const from in kt.own){
+      if(b.def&&from===b.target)continue;
+      const g={...kt.own[from].g};
+      if(from===b.from)ktAdd(g,b.army,-1);
+      const total=ktSum(g);if(!total)continue;
+      const km=ktRoute(from,b.target);if(km==null)continue;
+      const near=!!adjacent?.has(from);
+      if(!near){
+        // Preserve the existing fixed detachment for attacks and distant help.
+        const f=Math.min(.5,300/total);
+        for(const k in g){g[k]=Math.floor(g[k]*f);if(!g[k])delete g[k];}
+      }
+      if(ktSum(g))b.opts.push({from,g,near,total,sec:ktBattleSec(ktDays(km))});
+    }
+    b.opts.sort((a,c)=>Number(c.near)-Number(a.near)||a.sec-c.sec);
+  }
+  return b.opts.filter(o=>!(b.watch&&o.from===b.from)&&!b.calls.some(c=>c.from===o.from));
+}
+// Largest remainders give exactly n people, even for small mixed garrisons.
+function ktReliefSplit(g,n){
+  const total=ktSum(g);
+  if(!Number.isSafeInteger(n)||n<1||n>total)return null;
+  if(n===total)return {...g};
+  const out={},parts=[];let left=n;
+  for(const k of KT_KINDS){
+    if(!g[k])continue;
+    const share=g[k]*n,v=Math.floor(share/total);
+    if(v){out[k]=v;left-=v;}
+    const rem=share%total;if(rem)parts.push({k,rem});
+  }
+  parts.sort((a,b)=>b.rem-a.rem);
+  for(let i=0;i<left;i++){const k=parts[i].k;out[k]=(out[k]||0)+1;}
+  return out;
+}
+function ktSendRelief(o,n){
+  if(!S?.kt||S.over||running||!ktBackOpts().includes(o))return;
+  const g=ktReliefSplit(o.g,n);if(!g)return;
+  S.kt.calls.push({from:o.from,g,sec:o.sec,at:S.t+o.sec,in:0});
+  SFX.horn();resume();
+  toast(TT(`後詰めに${o.from}国軍 ${n}人を呼んだ。${o.sec}秒ほどで着く`,`Reinforcements called: ${n} from ${pn(o.from)}, about ${o.sec} s away`));updateButtons();
+}
+function ktChooseRelief(o){
+  const max=ktSum(o.g),initial=Math.min(max,Math.max(1,Math.floor(o.total/2)));
+  const label=TT('援軍の人数','Troop count');
+  openOv('pause',`<div class="card" id="krPanel">
+    <h2>${TT('援軍の人数を選ぶ','Choose reinforcements')}</h2>
+    <p>${pn(o.from)} → ${pn(S.kt.target)}　${TT(`到着まで約${o.sec}秒`,`ETA ${o.sec}s`)}</p>
+    <label for="krCount">${TT(`呼ぶ人数（1〜${max}人）`,`Troops to send (1–${max})`)}</label>
+    <div class="krEdit">
+      <button class="cb" id="krLess" aria-label="${TT('1人減らす','One fewer')}">−</button>
+      <input id="krCount" type="number" inputmode="numeric" min="1" max="${max}" step="1" value="${initial}">
+      <button class="cb" id="krMore" aria-label="${TT('1人増やす','One more')}">＋</button>
+    </div>
+    <input id="krRange" aria-label="${label}" type="range" min="1" max="${max}" step="1" value="${initial}">
+    <div class="row2">
+      <button class="cb" id="krHalf">${TT('半分','Half')}</button>
+      <button class="cb" id="krAll">${o.near?TT('全員','All'):TT('上限まで','Maximum')}</button>
+    </div>
+    <p id="krLeft" aria-live="polite"></p><p id="krMix"></p>
+    <button class="big" id="krGo"></button>
+    <button class="cb wide" id="krBack">${TT('国の選択に戻る','Back to provinces')}</button>
+  </div>`);
+  const field=$('#krCount'),range=$('#krRange'),go=$('#krGo'),left=$('#krLeft');
+  const read=()=>field.valueAsNumber;
+  function draw(){
+    const n=read(),g=ktReliefSplit(o.g,n);
+    go.disabled=!g;field.setAttribute('aria-invalid',String(!g));
+    $('#krLess').disabled=!g||n<=1;$('#krMore').disabled=!g||n>=max;
+    if(g)range.value=n;
+    left.textContent=g?TT(`${pn(o.from)}に残る兵　${o.total-n}人`,`${o.total-n} remain in ${pn(o.from)}`):TT(`1〜${max}の整数を入力してください`,`Enter a whole number from 1 to ${max}.`);
+    left.classList.toggle('empty',!!g&&n===o.total);
+    $('#krMix').textContent=g?TT('自動編成　','Composition · ')+ktGroupTxt(g):'';
+    go.textContent=g?TT(`${n}人を呼ぶ`,`Call ${n} troops`):TT('援軍を呼ぶ','Call troops');
+  }
+  const set=n=>{field.value=clamp(n,1,max);draw();};
+  field.oninput=draw;range.oninput=()=>set(range.valueAsNumber);
+  $('#krLess').onclick=()=>set(read()-1);$('#krMore').onclick=()=>set(read()+1);
+  $('#krHalf').onclick=()=>set(Math.max(1,Math.floor(max/2)));$('#krAll').onclick=()=>set(max);
+  $('#krBack').onclick=ktCallBack;
+  go.onclick=()=>{if(go.isConnected&&!go.disabled)ktSendRelief(o,read());};
+  draw();
+}
+function ktReliefNote(b){
+  const pending=b.calls.filter(c=>!c.in).reduce((n,c)=>n+ktSum(c.g),0);
+  const arrived=b.calls.filter(c=>c.in).reduce((n,c)=>n+ktSum(c.g),0);
+  const base=ktSum(b.army);
+  return TT(`初期守備兵 ${base}人・到着済み ${arrived}人・移動中 ${pending}人`,`Initial garrison ${base} · Arrived ${arrived} · En route ${pending}`);
+}
 // the button in battle: choose where they come from (the battle waits while you choose)
 function ktCallBack(){const K_=S.kt,O=ktBackOpts(),w=ktWatchOption();if(!w&&!O.length){toast(TT('呼べる後詰めがありません','No reinforcements to call'));return;}
   SFX.click();openOv('pause',`<div class="card"><h2>${w?TT('自陣の守り','Camp defense'):TT('後詰めを呼ぶ','Call reinforcements')}</h2>
     ${w?`<p>${TT(`留守兵は残り${ktSum(w.pool)}人。兵種を選び、自陣の後方に配置できます。MPは不要です。自陣の外には出られません。`,`${ktSum(w.pool)} home guards available. Place them at the rear for no MP. They cannot leave camp.`)}</p>
       <button class="cb hot wide" id="ktWatchToggle">${w.place?TT('本隊の配置に戻る','Deploy expedition'):TT('留守兵を配置する','Deploy home guards')}</button>`:''}
-    ${O.length?`<p>${TT('どの国から呼ぶ？（その国の兵の半分・最大300人。近いほど早く着く）','From which province? (half its troops, up to 300; nearer arrives sooner)')}</p>`:''}
-    <div class="ktbk">${O.map((o,i)=>`<button class="cb" data-i="${i}"><b>${TT(o.from+'国軍',pn(o.from)+' Army')}</b> ${ktSum(o.g)}${TT('人','')}<small>${TT('約','about ')}${o.sec}${TT('秒で着く','s')}・${ktGroupTxt(o.g)}</small></button>`).join('')}</div>
+    ${K_.def?`<p>${ktReliefNote(K_)}</p><p>${TT('各国から一度ずつ、到着後に参戦します。隣接国は全員まで、遠方は半数・最大300人まで選べます。','Call once per province. Troops join on arrival. Choose up to all neighboring troops, or half from farther away (up to 300).')}</p>`:O.length?`<p>${TT('どの国から呼ぶ？（その国の兵の半分・最大300人。近いほど早く着く）','From which province? (half its troops, up to 300; nearer arrives sooner)')}</p>`:''}
+    <div class="ktbk">${O.map((o,i)=>`<button class="cb" data-i="${i}"><b>${TT(o.from+'国軍',pn(o.from)+' Army')}</b> ${K_.def?(o.near?TT('隣接・最大','Adjacent · up to '):TT('遠方・最大','Distant · up to ')):''}${ktSum(o.g)}${TT('人','')}<small>${TT('約','about ')}${o.sec}${TT('秒で着く','s')}・${ktGroupTxt(o.g)}</small></button>`).join('')}</div>
     <button class="cb" id="kbNo">${TT('やめる','Cancel')}</button></div>`);
-  document.querySelectorAll('.ktbk [data-i]').forEach(b=>b.onclick=()=>{const o=O[+b.dataset.i];K_.calls.push({...o,at:S.t+o.sec,in:0});SFX.horn();resume();
-    toast(TT(`後詰めに${o.from}国軍 ${ktSum(o.g)}人を呼んだ。${o.sec}秒ほどで着く`,`Reinforcements called: ${ktSum(o.g)} from ${pn(o.from)}, about ${o.sec} s away`));updateButtons();});
+  document.querySelectorAll('.ktbk [data-i]').forEach(b=>b.onclick=()=>{
+    if(!b.isConnected||S?.kt!==K_||S.over||running)return;
+    const o=O[+b.dataset.i];
+    if(K_.def){SFX.click();ktChooseRelief(o);}
+    else ktSendRelief(o,ktSum(o.g));
+  });
   if(w)$('#ktWatchToggle').onclick=()=>{
     w.place=!w.place;mode='place';S.sel=[];
     const pool=ktPlacePool();if(!pool[sel])sel=KT_KINDS.find(k=>pool[k]>0)||'sword';
@@ -10602,91 +10709,204 @@ function ktCaptureWalls(p){
 // belong to the ship manifest, and home guards settle separately in ktEnd.
 function ktRemaining(side){return ktAdd(ktAlive(side),side?S.epool:S.pool);}
 function ktCanFinish(){return !!S?.kt&&!S.over&&S.phase==='battle'&&S.tut<0;}
-function ktFinishState(){
-  const def=!!S.kt.def,forces=[ktRemaining(0),ktRemaining(1)];
-  const hp=u=>clamp(u.hp/u.maxhp,0,1);
-  const condition=[0,0],works=[0,0],defender=def?0:1;
-  const value={fence:.004,wall:.01,wall2:.015,tower:.02,keep:.04,keep2:.05};
-  function wounded(u,side){
-    if(u.hp>0&&!u.localGuard&&KT_KINDS.includes(u.kind)&&u.maxhp>0)
-      condition[side]+=(1-Math.sqrt(hp(u)))*KT_PW[u.kind];
-  }
-  for(const u of S.ents){
-    if(u.hp<=0||u.boarded||u.localGuard)continue;
-    const side=u.side;
-    if(u.k.ship){for(const passenger of u.cargo||[])wounded(passenger,side);}
-    else if(!u.k.build)wounded(u,side);
-    else if(ktWatchInside(side,u.y)&&!u.full){
-      const bonus=value[u.kind]||0;
-      works[side]+=bonus*hp(u);
+// Automatic command runs on the current battle. Never copy or reroll the armies.
+function ktSimDeploy(j){
+  const w=S.kt.watch,h=S.hq[0];
+  const watch=!!(w&&!w.side&&ktSum(w.pool)&&(j.local=!j.local||!ktSum(S.pool)));
+  const pool=watch?w.pool:S.pool;
+  if(!ktSum(pool)||count(0)>=KT_MAXG)return false;
+  const types=KT_KINDS.filter(k=>pool[k]>0);
+  const rear=S.phase==='battle'&&campFoe(true);
+  const works=j.posts;
+  for(let i=0;i<types.length;i++){
+    const kind=types[j.kind++%types.length],k=K[kind];
+    if(!watch&&ktDeployCost(kind,Math.min(k.size,pool[kind]),S.ktMain[kind]>0)>S.mp[0])continue;
+    for(let t=0;t<12;t++){
+      let x,y;
+      if(!rear&&works.length&&t<3&&!k.horse){
+        const b=works[j.post++%works.length];if(b.hp<=0)continue;
+        x=b.x;y=b.y+(b.k.hw?14:b.r+9);
+      }else{
+        // A central screen, with bowmen behind it. Widen the line as it fills.
+        const a=j.spot++,r=t<6?190:t<10?430:W*.5;
+        x=clamp(h.x+r*(((a*0.618034)%1)*2-1),32,W-32);
+        y=h.y-(k.ranged?56:142)-(a*47%95);
+        if(rear)y=H-34-a*43%(KT_REAR-68);
+        else if(t>=8)y=PZ+32+(a*83%(H-PZ-64));
+        y=clamp(y,PZ+24,H-24);
+      }
+      if(y<PZ||!passable(x,y)||crowded(0,kind,x,y))continue;
+      const start=S.ents.length;
+      if(!placeKind(x,y,kind,true,watch))continue;
+      // A breached camp forces entry from the rear strip. March up from
+      // there instead of waiting at the edge, out of range of the HQ.
+      const rally=rear&&Math.hypot(x-h.x,y-h.y)>195;
+      const gx=h.x+clamp(x-h.x,-85,85),gy=h.y-(k.ranged?30:72);
+      for(let q=start;q<S.ents.length;q++){
+        const u=S.ents[q];j.fresh.add(u);
+        if(!rally)continue;
+        const tx=gx+u.x-x,ty=gy+u.y-y;
+        if(ty<PZ||!passable(tx,ty))continue;
+        u.ax=u.gx=tx;u.ay=u.gy=ty;u.st='move';u.then='hold';u.fld=postField(u);
+      }
+      return true;
     }
   }
-  for(const t of S.trenches)if(intact(t)&&t.y>=PZ)works[0]+=.002;
-  const power=forces.map((g,i)=>{
-    const force=Math.max(0,ktPow(g)-condition[i]);
-    const camp=.6+.4*hp(S.hq[i])+Math.min(.15,works[i]);
-    return force*camp*(i?S.troopEm:1)*(i===defender?1.3:1);
-  });
-  return {def,forces,power};
+  return false;
 }
-// Round once across the whole force so splitting into many small types
-// cannot wipe out the winning side or exempt every type from losses.
-function ktFinishSurvivors(g,f){
-  let seen=0,kept=0;const out={};
-  for(const kind of KT_KINDS){
-    seen+=g[kind]||0;
-    const total=Math.round(seen*f);
-    if(total>kept)out[kind]=total-kept;
-    kept=total;
+function ktSimRecall(p,keep=0){
+  while(p.men.length>keep){
+    const u=p.men.pop(),a=p.at.get(u);p.at.delete(u);
+    if(u.hp<=0||u.boardOn||u.boarded||u.post?.hp>0||u.lord)continue;
+    u.st='move';u.then='hold';u.ax=u.gx=a.x;u.ay=u.gy=a.y;
+    u.fld=postField(u);u.tg=null;u.rt=0;u.mvBest=null;u.mvNear=0;
   }
-  return out;
+  if(!keep){p.x=null;p.next=0;p.tier=0;}
 }
-function ktFinishRoll({def,forces,power}){
-  // Same defender advantage and spread as the map's garrison resolution.
-  const us=power[0],them=power[1]*(.85+Math.random()*.30);
-  const win=us===them?def:us>them;
-  const ratio=Math.max(us,them)>0?Math.min(us,them)/Math.max(us,them):0;
-  const surv=ktFinishSurvivors(forces[0],win?1-.5*ratio:.2);
-  const esurv=ktFinishSurvivors(forces[1],win ? .3 : 1-.5*ratio);
-  return {win,surv,esurv,lost:ktSum(forces[0])-ktSum(surv),kills:ktSum(forces[1])-ktSum(esurv)};
+function ktSimFree(u){
+  return !u.side&&u.hp>0&&!u.k.build&&!u.k.ship&&!u.k.gen&&u!==S.hero&&!u.lord&&
+    !u.boardOn&&!u.boarded&&!u.tg&&!u.turn&&!u.trap&&u.st==='hold'&&
+    !(u.post?.hp>0)&&!behindWall(u.x,u.y,0);
+}
+function ktSimOrders(){
+  const j=S.ktSim;
+  if(S.t>=j.deploy){
+    j.deploy=S.t+(ktSimDeploy(j)?(S.phase==='build'?.15:.45):1);
+  }
+  if(S.phase!=='battle'||S.t<j.think)return;
+  j.think=S.t+.8;
+  const p=j.guard,h=p.h,th=campThreat(h,480,true);
+  if(th){
+    j.quiet=S.t;
+    const tier=sortieSize(th.u,th.d,1);
+    p.current=tier;
+    // Only a breach calls up the inner reserve. Keep archers, crews and
+    // troops with active orders in place. Do not send repeated waves after bait.
+    if(tier>p.tier||tier===4&&S.t>=p.retry){
+      p.retry=S.t+6;
+      p.men=p.men.filter(u=>u.hp>0);
+      const available=[];
+      for(const u of S.ents){
+        if(!ktSimFree(u)||u.k.ranged||p.at.has(u))continue;
+        const d=Math.hypot(u.x-h.x,u.y-h.y);
+        if(d>(tier===4?640:420)||u.localGuard&&!ktWatchInside(0,th.u.y))continue;
+        if(!j.fresh.has(u)&&d>265&&tier<4)continue;
+        available.push(u);
+      }
+      available.sort((a,b)=>Number(j.fresh.has(b))-Number(j.fresh.has(a))||
+        (a.x-th.u.x)**2+(a.y-th.u.y)**2-(b.x-th.u.x)**2-(b.y-th.u.y)**2);
+      const n=Math.min(available.length,Math.max(0,[0,8,40,120,240][tier]-p.men.length),
+        Math.ceil(available.length*[0,.12,.25,.45,.8][tier]));
+      for(let i=0;i<n;i++){
+        const u=available[i];p.at.set(u,{x:u.ax??u.x,y:u.ay??u.y});p.men.push(u);
+      }
+      p.tier=tier;p.x=null;p.next=0;
+    }
+    directSortie(p,th.u);
+    return;
+  }
+  if(p.men.length||p.tier)ktSimRecall(p);
+  if(S.kt.def||S.t-j.quiet<20||S.t<j.push||campFoe(true))return;
+  // On an expedition only, move a formed group when our camp is safe.
+  const idle=S.ents.filter(u=>!u.localGuard&&ktSimFree(u));
+  if(!idle.length)return;
+  idle.sort((a,b)=>a.y-b.y);
+  const keep=Math.floor(ktSum(ktAlive(0))*.6);
+  let home=0,forward=0;
+  for(const u of S.ents)if(!u.side&&u.hp>0&&!u.localGuard&&!u.k.build&&!u.k.ship&&!u.boarded&&u.y>=PZ&&u.st==='hold')home++;
+  for(const u of idle)if(u.y<PZ)forward++;
+  const n=Math.min(idle.length,forward+Math.max(0,home-keep));
+  for(let i=0;i<n;i++){const u=idle[i];u.st='adv';u.fld=u.then=u.rankV=null;}
+  j.push=S.t+45;
+}
+function ktSimDisplay(j){
+  const el=$('#ksTime');if(!el)return;
+  el.textContent=S.phase==='build'?TT('布陣中　','Deploying ')+fmt(S.buildLeft):TT('戦闘時間　','Battle time ')+fmt(S.battleT);
+  for(let i=0;i<2;i++){
+    const h=S.hq[i];
+    $('#ksN'+i).textContent=ktSum(ktRemaining(i))+TT('人','');
+    $('#ksHP'+i).textContent=TT('本陣 ','HQ ')+Math.ceil(100*clamp(h.hp/h.maxhp,0,1))+'%';
+  }
+  const c=$('#ksMap'),g=c.getContext('2d');
+  if(miniBase)g.drawImage(miniBase,0,0,c.width,c.height);
+  if(FOG&&fogCv)g.drawImage(fogCv,0,0,c.width,c.height);
+  for(const e of S.ents){
+    if(e.hp<=0||e.boarded||e.side&&FOG&&(e.k.build?!e.seen&&e.kind!=='hq':!visAt(e.x,e.y)))continue;
+    const d=e.kind==='hq'?10:e.k.build?5:3;
+    g.fillStyle=e.kind==='hq'?'#fff':COL[e.side];g.fillRect(e.x*c.width/W-d/2,e.y*c.height/H-d/2,d,d);
+  }
+}
+function ktSimBegin(){
+  if(!S?.kt||S.over||S.ktSim)return;
+  if(HERO.on)heroLeave();
+  S.halt=0;toastEl.classList.remove('on');
+  const j=S.ktSim={losses:S.losses,kills:S.kills,at:S.t,progress:S.t,check:0,ui:0,
+    quiet:S.t,push:0,deploy:0,think:0,spot:1,kind:0,post:0,fresh:new WeakSet(),
+    posts:S.ents.filter(e=>!e.side&&e.hp>0&&(e.k.hw||e.kind==='tower')),
+    guard:{h:S.hq[0],men:[],at:new WeakMap(),tier:0,next:0}};
+  openOv('pause',`<div class="card" id="ksLive" style="gap:7px;text-align:center">
+    <h2 style="font-size:22px">${S.kt.def?TT('自動防衛','Auto defense'):TT('自動戦闘','Auto battle')}</h2>
+    <div id="ksTime"></div>
+    <canvas id="ksMap" width="240" height="${Math.round(240*H/W)}" style="display:block;margin:0 auto;height:min(28vh,210px);max-width:100%;border-radius:5px"></canvas>
+    <div class="stats">${[0,1].map(i=>`<div><small>${i?TT('敵軍','Enemy'):TT('味方','Allies')}</small><b id="ksN${i}"></b><small id="ksHP${i}"></small></div>`).join('')}</div>
+    <p id="ksStatus">${TT('予備兵を含む兵数です。援軍は到着後に加わります。','Counts include reserves. Reinforcements count on arrival.')}</p>
+    <button id="ksManual" class="big">${TT('手動に戻る','Take command')}</button>
+    <button id="ksMore" class="cb wide" hidden>${TT('自動戦闘を続ける','Continue auto battle')}</button>
+  </div>`);
+  $('#ksManual').onclick=()=>{if(S?.ktSim===j)resume();};
+  $('#ksMore').onclick=()=>{if(S?.ktSim!==j)return;j.progress=j.at=S.t;j.paused=false;$('#ksMore').hidden=true;$('#ksStatus').textContent=TT('自動戦闘中','Auto battle in progress');};
+  ktSimDisplay(j);
+}
+function ktSimFrame(now){
+  const j=S.ktSim;if(!j||j.paused)return;
+  const t=performance.now();
+  try{
+    for(let i=0;i<24;i++){
+      step(.05);
+      if(!S||S.ktSim!==j||S.over)return;
+      if(S.t>=j.check){
+        j.check=S.t+2;
+        const key=[S.kills,S.losses,S.hq[0].hp,S.hq[1].hp,ktSum(S.pool),ktSum(S.epool),S.ents.length].join('/');
+        if(key!==j.key||S.phase==='build'){j.key=key;j.progress=S.t;}
+        if(S.t-j.progress>=300){
+          j.paused=true;$('#ksMore').hidden=false;
+          $('#ksStatus').textContent=TT('戦況に変化がなく一時停止しました。勝敗は未決です。','No change in the battle. Paused without declaring a winner.');break;
+        }
+      }
+      if(performance.now()-t>=10)break;
+    }
+    if(now>=j.ui||j.paused){j.ui=now+150;ktSimDisplay(j);}
+  }catch(e){
+    console.error(e);
+    if(S?.ktSim===j){j.paused=true;$('#ksStatus').textContent=TT('自動戦闘を停止しました。手動で再開できます。','Auto battle stopped. Take command to resume.');}
+  }
 }
 function showKtFinish(){
   if(!ktCanFinish()||running)return;
-  const battle=S,state=ktFinishState(),{def,forces,power}=state;
-  const [a,b]=power;
-  const outlook=a>b*1.15?TT('優勢','Favorable'):a<b*.85?TT('劣勢','Unfavorable'):TT('接戦','Close');
-  const pending=S.kt.calls.some(c=>!c.in)||(S.kt.eBack&&!S.kt.eBackIn);
-  const counts=forces.map(ktSum);
+  const battle=S;
   openOv('pause',`<div class="card" id="ktFinish">
-    <h2>${TT('残りをおまかせ','Auto-resolve')}</h2>
-    <p>${pn(S.kt.target)}　${def?TT('防衛戦','Defense'):TT('攻撃戦','Attack')}　<b style="color:var(--kin)">${outlook}</b></p>
-    <div class="stats"><div><small>${def?TT('味方の守備兵','Your defenders'):TT('味方の出陣兵','Your attackers')}</small>${counts[0]}${TT('人','')}</div>
-    <div><small>${def?TT('敵の侵攻軍','Enemy attackers'):TT('敵の守備兵','Enemy defenders')}</small>${counts[1]}${TT('人','')}</div></div>
-    <p>${TT('現在の残兵と予備兵、負傷、本陣の耐久力や防備から、すぐに勝敗を決めます。追加の損害や敗北の可能性があります。','Resolve now using remaining troops, reserves, wounds, HQ health and defenses. You may lose more troops or the battle.')}</p>
-    <p>${def?TT('勝っても敵国へは反攻しません。負けるとこの国を失います。','A win holds this province without a counterattack. A loss costs you the province.'):TT('勝てばこの国を占領し、負けると生存者は出陣元へ戻ります。','Win to take the province. On defeat your survivors return home.')}${pending?TT('未到着の後詰めは参戦しません。',' Reinforcements still on the way are excluded.'):''}${S.kt.watch?TT('留守兵は出陣兵に含みません。',' Home guards stay behind.'):''}</p>
-    <button class="big" id="kfGo">${TT('自動で決着する','Resolve now')}</button>
-    <button class="cb wide" id="kfBack">${TT('手動で続ける','Continue manually')}</button>
-  </div>`);
-  const go=$('#kfGo');
-  go.onclick=()=>{
-    if(S!==battle||running||!ktCanFinish()||!go.isConnected||go.disabled)return;
-    go.disabled=true;
-    const finish=ktFinishRoll(state);
-    endGame(finish.win,false,finish);
-  };
+    <h2>${TT('残りをおまかせ','Auto battle')}</h2>
+    <p>${pn(S.kt.target)}　${S.kt.def?TT('防衛戦','Defense'):TT('攻撃戦','Attack')}</p>
+    <p>${TT('現在の配置と命令を引き継ぎ、本陣の守りを優先して戦います。途中で手動に戻せます。','Continue from your positions and orders, prioritizing HQ defense. You can take command at any time.')}</p>
+    <p>${S.kt.def?TT('勝っても敵国へは反攻しません。負けるとこの国を失います。','A win holds this province without a counterattack. A loss costs you the province.'):TT('自陣が安全なら部隊をまとめて攻めます。敗れた場合、生存者は出陣元へ戻ります。','When your camp is safe, troops advance in groups. Survivors return home on defeat.')}</p>
+    <button class="big" id="kfGo">${TT('自動戦闘を始める','Start auto battle')}</button>
+    <button class="cb wide" id="kfBack">${TT('手動で続ける','Continue manually')}</button></div>`);
+  $('#kfGo').onclick=()=>{if(S===battle&&!running&&ktCanFinish())ktSimBegin();};
   $('#kfBack').onclick=resume;
 }
-function ktEnd(win,retreat,finish=null){
-  const kt=SAVE.kt,K_=S.kt,surv=finish?finish.surv:ktRemaining(0),esurv=finish?finish.esurv:ktRemaining(1);
+
+function ktEnd(win,retreat,auto=null){
+  const kt=SAVE.kt,K_=S.kt,surv=ktRemaining(0),esurv=ktRemaining(1);
   const watchLost=ktWatchSettle(K_,kt);
   const arrived=K_.calls.filter(c=>c.in),home=kt.own[K_.from];let sent=ktSum(K_.army);
   if(home)ktAdd(home.g,K_.army,-1);for(const c of arrived){sent+=ktSum(c.g);if(kt.own[c.from])ktAdd(kt.own[c.from].g,c.g,-1);}
   if(K_.eBackIn&&kt.en[K_.eBack.from])ktAdd(kt.en[K_.eBack.from].g,K_.eBack.g,-1);
-  const res={win,watchLost:K_.def?0:watchLost,def:!!K_.def,target:K_.target,from:K_.from,eFrom:K_.eFrom,sent,back:ktSum(surv),lost:Math.max(0,sent-ktSum(surv)),kills:S.kills+(finish?.kills||0),retreat:!!retreat};
-  if(finish)res.auto={lost:finish.lost,kills:finish.kills};
+  const res={win,watchLost:K_.def?0:watchLost,def:!!K_.def,target:K_.target,from:K_.from,eFrom:K_.eFrom,sent,back:ktSum(surv),lost:Math.max(0,sent-ktSum(surv)),kills:S.kills,retreat:!!retreat};
+  if(K_.def){res.initial=ktSum(K_.army);res.reinforced=sent-res.initial;}
+  if(auto)res.auto={lost:S.losses-auto.losses,kills:S.kills-auto.kills};
   if(K_.def){// your province was attacked
     if(kt.en[K_.eFrom])ktAdd(kt.en[K_.eFrom].g,K_.eArmy,-1);
-    if(win&&!finish&&K_.counter&&kt.en[K_.eFrom]){// you broke the invaders' camp: their province is yours in turn
+    if(win&&!auto&&K_.counter&&kt.en[K_.eFrom]){// you broke the invaders' camp: their province is yours in turn
       // the men who went over to the enemy side hold it; the rest (and those never placed) stay home
       const fw={};for(const e of S.ents){if(e.side!==0||e.hp<=0||e.boarded||e.k.build||e.k.ship||!KT_KINDS.includes(e.kind))continue;
         if(Math.hypot(e.x-HQP[1].x,e.y-HQP[1].y)<Math.hypot(e.x-HQP[0].x,e.y-HQP[0].y))fw[e.kind]=(fw[e.kind]||0)+1;}
@@ -10711,7 +10931,8 @@ function showKtEnd(r){
   openOv('end',`<div class="card">
     <h2 style="color:${r.win?'var(--kin)':'var(--shu)'}">${r.win?TT('勝利','Victory'):r.retreat?TT('退却','Retreat'):TT('敗北','Defeat')}</h2>
     <p>${msg}</p>
-    ${r.auto?`<p>${TT(`自動決着分は味方の損失 ${r.auto.lost}人、敵の撃破 ${r.auto.kills}人です。下の数字は合戦全体の合計です。`,`Auto-resolve added ${r.auto.lost} losses and ${r.auto.kills} kills. Battle totals are shown below.`)}</p>`:''}
+    ${r.reinforced?`<p>${TT(`初期守備兵 ${r.initial}人・到着した援軍 ${r.reinforced}人`,`Initial garrison ${r.initial} · Arrived reinforcements ${r.reinforced}`)}</p>`:''}
+    ${r.auto?`<p>${TT(`自動戦闘中は味方の損失 ${r.auto.lost}人、敵の撃破 ${r.auto.kills}人です。下の数字は合戦全体の合計です。`,`Auto battle added ${r.auto.lost} losses and ${r.auto.kills} kills. Battle totals are shown below.`)}</p>`:''}
     ${r.watchLost?`<p>${TT(`出陣した兵とは別に、${pn(r.from)}の留守兵を${r.watchLost}人失いました。`,`Home guard losses at ${pn(r.from)}: ${r.watchLost} (separate from the expedition).`)}</p>`:''}
     ${r.joined||r.captured?`<p style="color:var(--kin)">${TT(`帰順した兵 ${r.joined||0}人・引き継いだ防備 ${r.captured||0}か所`,`Joined you: ${r.joined||0} troops · Fortifications taken: ${r.captured||0}`)}</p>`:''}${saveNotice()}
     <div class="stats"><div><small>${r.def?TT('守った兵','Defenders'):TT('出陣','Marched')}</small>${r.sent}</div><div><small>${TT('失った兵','Lost')}</small>${r.lost}</div><div><small>${TT('撃破','Kills')}</small>${r.kills}</div><div><small>${TT('日付','Date')}</small>${r.date}</div></div>
@@ -10738,10 +10959,10 @@ function showKtStart(){const w=ktNatCount(),rd=ktNatRound();
 /* ---------- menus ---------- */
 const ov=$('#ov'),toastEl=$('#toast');let toastT,ovMode='title',helpBack=null;
 let QUIET=0;
-function toast(t){if(QUIET)return;toastEl.textContent=t;toastEl.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>toastEl.classList.remove('on'),Math.min(4500,Math.max(2000,t.length*85)));}
-function endGame(win,retreat,finish=null){
+function toast(t){if(QUIET||S?.ktSim)return;toastEl.textContent=t;toastEl.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>toastEl.classList.remove('on'),Math.min(4500,Math.max(2000,t.length*85)));}
+function endGame(win,retreat){
   if(!S||S.over)return;
-  if(S.kt){S.over=win?'win':'lose';cancelMid();const r=ktEnd(win,retreat,finish);(win?SFX.win:SFX.lose)();if(finish)showKtEnd(r);else setTimeout(()=>showKtEnd(r),retreat?100:900);return;}
+  if(S.kt){const auto=S.ktSim;S.ktSim=null;S.over=win?'win':'lose';cancelMid();const r=ktEnd(win,retreat,auto);(win?SFX.win:SFX.lose)();if(auto)showKtEnd(r);else setTimeout(()=>showKtEnd(r),retreat?100:900);return;}
   S.over=win?'win':'lose';
   const wasTut=S.tut>=0;if(S.tut>=0)endTutorial(true);
   S.carry=null;if(!wasTut&&S.replay==null)clearMid();else cancelMid();
@@ -10788,7 +11009,7 @@ async function startLevel(level,tut,mode,snap,replay){
   else if(S.landing&&!snap)setTimeout(()=>{if(S&&S.landing)toast(TT('任那は海の向こう。自陣の岸に船着場を建て、船に兵を乗せて対岸へ上陸せよ','Mimana lies across the sea. Build a dock on your shore, load your troops and land on the far coast'));},4200);
   if(!tut&&S.replay==null&&WORLD.hill&&(MODE==='nation'?S.stage===1:S.level<=2))setTimeout(()=>{if(S&&S.phase==='build')toast(TT('自陣の道の先に高台がある。高台に櫓と弓を置き、手前に堀を掘ると守りやすい','There is high ground on the road ahead of your camp. Put towers and bows on it and dig a moat in front'));},4200);
 }
-function resume(){SFX.click();ov.hidden=true;document.body.classList.remove('home');running=true;}
+function resume(){if(S?.ktSim){S.ktSim=null;updateButtons();hud();}SFX.click();ov.hidden=true;document.body.classList.remove('home');running=true;}
 function sndLabel(){return TT('効果音：','Sound: ')+(SAVE.sound?TT('オン','on'):TT('オフ','off'))}
 function bgmChoice(){return SAVE.music===2?TT('旧曲','Classic'):SAVE.music?TT('新曲','New'):TT('オフ','Off')}
 function bgmLabel(){return TT('音楽：','Music: ')+(bgmChoice())}
@@ -10898,7 +11119,7 @@ function applyLang(){
   document.querySelectorAll('.ub').forEach(b=>{const kd=b.id.slice(3),n=b.querySelector('.nm');if(n)n.textContent=kd==='cmd'?TT('指揮','Command'):nm(K[kd]);});
   try{if(S){updateButtons();hud();}else{$('#lv').textContent=TT('第1陣','Battle 1');$('#phase').textContent=TT('陣地構築','Deploy');$('#rate').textContent=TT('+8.0/秒','+8.0/s');$('#modeBtn').textContent=TT('全軍突撃','All attack');$('#startBtn').innerHTML='<i class="ico ico-saihai"></i><span>'+TT('開戦する','Start battle')+'</span>';}}catch(e){}
 }
-const APP_VER='v178';
+const APP_VER='v180';
 // brush-written labels on the home screen (Japanese only): images of the calligraphy, text kept for screen readers
 function BW(k,t){return`<span class="wimg w-${k}" role="img" aria-label="${t}"></span>`;}
 function WT(k,ja,en){return EN()?en:BW(k,ja);}
@@ -11674,9 +11895,10 @@ function order(us,ex,ey){
   S.tutMoved=1;SFX.click();
   S.fx.push({ty:'flag',x:ex,y:ey,life:.9,max:.9});
 }
-function place(x,y){
-  if(!running||S.over)return false;
-  if(!QUIET&&cam.z<.42&&UNITK.includes(sel))return placeBlock(x,y);
+function place(x,y){return placeKind(x,y,sel);}
+function placeKind(x,y,sel,auto=false,watch=false){
+  if((!running&&!(auto&&S.ktSim))||S.over)return false;
+  if(!auto&&!QUIET&&cam.z<.42&&UNITK.includes(sel))return placeBlock(x,y);
   const k=K[sel];
   if(sel==='trench'){
     const tc=trenchCost(y);if(S.mp[0]<tc){toast(TT('MPが足りません','Not enough MP'));return false;}
@@ -11707,7 +11929,7 @@ function place(x,y){
   const ok=k.build?canBuild(0,x,y,sel):(y>=PZ&&passable(x,y));
   if(!ok&&sel==='fence'&&inEnemyZone(y)){toast(TT('敵陣に柵を建てるには、その場に味方が'+ENEMY_FENCE_N+'人以上いて、近くの敵の2倍以上いること','To build a fence in the enemy camp you need '+ENEMY_FENCE_N+'+ of your soldiers there, at least twice the enemies nearby'));return false;}
   if(!ok){toast(k.build?TT('櫓・柵は自陣か、味方が3人以上いる場所に建てられる','Build in your camp or where 3+ of your troops stand'):TT('兵を出せるのは自陣（下の青い帯）の通れる場所だけ','Troops can only be placed on open ground in your camp'));return false;}
-  if(S.kt&&UNITK.includes(sel)){const pool=ktPlacePool(),local=S.kt.watch?.place,left=pool[sel]||0;if(left<=0){toast(TT(nm(k)+'の兵はもう残っていません','No '+nm(k)+' left to place'));return false;}
+  if(S.kt&&UNITK.includes(sel)){const local=auto?watch:S.kt.watch?.place,pool=local?S.kt.watch.pool:S.pool,left=pool[sel]||0;if(left<=0){toast(TT(nm(k)+'の兵はもう残っていません','No '+nm(k)+' left to place'));return false;}
     const fromMain=!local&&(S.ktMain&&S.ktMain[sel]||0)>0,room=KT_MAXG-count(0);
     if(room<=0){toast(TT(`同時出撃は後詰め・乗船中を含めて${KT_MAXG}人まで。空きが出たら追加できます`,`Field limit ${KT_MAXG} including reinforcements and passengers. Deploy more when space opens.`));return false;}
     let akaRoom=1e9;if(sel==='aka'){let na=0;for(const e of S.ents)if(e.side===0&&e.kind==='aka'&&e.hp>0)na++;akaRoom=KT_AKAMAX-na;if(akaRoom<=0){toast(TT(`赤備が戦場に出せるのは同時に${KT_AKAMAX}人まで`,`Up to ${KT_AKAMAX} Akazonae on the field at once`));return false;}}
@@ -11720,6 +11942,7 @@ function place(x,y){
     if(!spawn(0,sel,x,y,n))return false;S.mp[0]-=mpc;
     if(local)ktTagWatch(S.kt.watch,sel,n);
     else{pool[sel]-=n;S.ktOut=(S.ktOut||0)+n;ktTakeSquad(sel,n);}
+    if(auto)return true;
     SFX.place();S.fx.push({ty:'text',x,y:y-12,txt:(local?TT('守','Def '):TT('残','left '))+pool[sel],col:'#6b4d0e',life:.8,max:.8});updateButtons();return true;}
   if(S.mp[0]<k.cost){toast(TT('MPが足りません','Not enough MP'));return false;}
   if(sel==='gen'&&S.ents.filter(e=>e.side===0&&e.k.gen).length>=GEN_MAX){toast(TT('将軍は'+GEN_MAX+'人までです','Up to '+GEN_MAX+' generals'));return false;}
@@ -11836,6 +12059,7 @@ let last=performance.now();
 let errShown=0;
 function frame(now){
   requestAnimationFrame(frame);
+  if(S?.ktSim){last=now;if(!document.hidden)ktSimFrame(now);return;}
   if(ovMode==='fields'&&!ov.hidden){last=now;return;}
   const dt=Math.min(.05,(now-last)/1000);last=now;
   try{if(running&&S&&!S.halt)for(let i=0;i<S.speed;i++)step(dt);}catch(e){console.error(e);if(!errShown){errShown=1;toast(TT('不具合が起きました（'+e.message+'）。ゲームは続けられます','Something went wrong ('+e.message+'). You can keep playing'));}}
