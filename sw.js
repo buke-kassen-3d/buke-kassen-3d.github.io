@@ -1,15 +1,15 @@
 // Install the game before replacing the running copy. A missing shortcut icon isn't a game failure.
-const VER='v166',PREFIX='buke-keep3d-',CACHE=PREFIX+VER,BASE=self.registration.scope;
+const VER='v174',PREFIX='buke-keep3d-',CACHE=PREFIX+VER,BASE=self.registration.scope;
 const MARK='name="app-id" content="buke-kassen-3d"';
 const MODELS={
   "bld3d.js": "dc7274f7c2d8ae23662769cfab3a9396be286059422c3c210ecec7c0e7792722",
   "foot3d.js": "750eae46b8c297b8c5419cc0c6ffb57663589b5a9d5c0d24c75d458623757650",
-  "gfx.js": "920412fa8226384150ecf31ca4becff6b9767dce6f5a2b75b0711ab01de1fc3a",
-  "gfx3d.js": "399c9d5a9a4299c21e9ce20e9dc165b50a41e38619b25ffa50cf7b947a1e2a46",
+  "gfx.js": "89d29734de74749f22c0ddcc4d93c66780876cb1437d2063295886295b19bc33",
+  "gfx3d.js": "d95aa8b892961e074d0403e8403a6673cd5a508c01fafaa825f12434d9b736c9",
   "hero3d.js": "4b8ea2c56e7d6d547020ee896e6b53fc4d79a4aadf7d568e69c7917879eac15f",
   "mount3d.js": "cf38baf7977ea19bad84cc26a39b9d28b6752b8c637b1d6b7c0953935afd886b"
 };
-const EXTRAS=['manifest.webmanifest?v=166','icon-plain-v143-192.png','icon-plain-v143-512.png'];
+const EXTRAS=['manifest.webmanifest?v=174','icon-plain-v143-192.png','icon-plain-v143-512.png'];
 const url=name=>new URL(name,BASE).href;
 const mine=()=>caches.open(CACHE);
 const version=t=>t.length>50000&&t.slice(0,4096).includes(MARK)&&t.slice(0,4096).includes('rel="manifest"')&&t.trimEnd().endsWith('</html>')&&t.match(/const APP_VER='(v\d+)'/)?.[1];
