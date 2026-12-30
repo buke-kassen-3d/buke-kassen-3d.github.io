@@ -1,5 +1,5 @@
 // Install the game before replacing the running copy. A missing shortcut icon isn't a game failure.
-const VER='v184',PREFIX='buke-keep3d-',CACHE=PREFIX+VER,BASE=self.registration.scope;
+const VER='v189',PREFIX='buke-keep3d-',CACHE=PREFIX+VER,BASE=self.registration.scope;
 const MARK='name="app-id" content="buke-kassen-3d"';
 const MODELS={
   "bld3d.js": "dc7274f7c2d8ae23662769cfab3a9396be286059422c3c210ecec7c0e7792722",
@@ -9,7 +9,14 @@ const MODELS={
   "hero3d.js": "4b8ea2c56e7d6d547020ee896e6b53fc4d79a4aadf7d568e69c7917879eac15f",
   "mount3d.js": "cf38baf7977ea19bad84cc26a39b9d28b6752b8c637b1d6b7c0953935afd886b"
 };
-const EXTRAS=['manifest.webmanifest?v=184','icon-full-v175-192.png','icon-full-v175-512.png'];
+// Keep install metadata independent of the game's release number.
+// An update may reuse only the original, unpadded resources.
+const HOME={
+  "manifest.webmanifest": "5cfcd595a97ea022433a8a6ccce44744cfc442a6f301da284fcf2a7b30ded272",
+  "buke-home-192.png": "2fefe7ce46fe1b850e4bb4aa8c1c0445e560c4a927e5563664dd860822db2a23",
+  "buke-home-512.png": "4c2e10f77111dd7a47c0511e0b2ca047e3b5d8e8fa07cc062dd11c1b3a8f8414"
+};
+const EXTRAS=Object.keys(HOME);
 const url=name=>new URL(name,BASE).href;
 const mine=()=>caches.open(CACHE);
 const version=t=>t.length>50000&&t.slice(0,4096).includes(MARK)&&t.slice(0,4096).includes('rel="manifest"')&&t.trimEnd().endsWith('</html>')&&t.match(/const APP_VER='(v\d+)'/)?.[1];
@@ -61,7 +68,7 @@ async function installGame(){
     }
     // A valid cached index is the completion marker used by earlier versions.
     file='index.html';await cache.put(url(file),html);
-    await Promise.allSettled(EXTRAS.map(async name=>cache.put(url(name),await asset(name))));
+    await Promise.allSettled(EXTRAS.map(async name=>cache.put(url(name),await asset(name,HOME[name]))));
     await self.skipWaiting();
   }catch(e){
     const reason=e.name==='QuotaExceededError'?'quota':e.message==='version'?'version':file;
@@ -95,18 +102,28 @@ self.addEventListener('fetch',event=>{
     return;
   }
   if(!req.url.startsWith(BASE))return;
-  const u=new URL(req.url);if(u.searchParams.has('u'))return;
+  const u=new URL(req.url);
   const path=u.pathname.slice(new URL(BASE).pathname.length);
-  if(req.mode==='navigate'&&(!path||path==='index.html')){
+  if(req.mode==='navigate'&&!u.searchParams.has('u')&&(!path||path==='index.html')){
     event.respondWith(mine().then(c=>c.match(url('index.html'))).then(hit=>hit||fetch(req)));
     return;
   }
-  const old=/^icon-(?:maskable|plain)(?:-[^/]+)?-(192|512)\.png$/i.exec(path);
-  const name=old?'icon-full-v175-'+old[1]+'.png':path==='manifest.webmanifest'?EXTRAS[0]:path;
+  // Installed copies may still request a historic manifest or icon.
+  // Never select a legacy asset from a repository or a previous cache.
+  const old=/^icon-(?:maskable|plain|full)(?:-[^/]+)?-(192|512)\.png$/i.exec(path);
+  const touch=/^apple-touch-icon(?:-\d+x\d+)?(?:-precomposed)?\.png$/i.test(path);
+  const name=old?'buke-home-'+old[1]+'.png':touch?'buke-home-192.png':path;
+  if(u.searchParams.has('u')&&!EXTRAS.includes(name))return;
   if(!Object.prototype.hasOwnProperty.call(MODELS,name)&&!EXTRAS.includes(name))return;
   event.respondWith((async()=>{
     const cache=await mine(),key=url(name),hit=await cache.match(key);
     if(hit)return hit;
+    if(EXTRAS.includes(name)){
+      const {r,bytes}=await download(name+'?u='+VER,5000);
+      if(await digest(bytes)!==HOME[name])return Response.error();
+      await cache.put(key,r.clone()).catch(()=>{});
+      return r;
+    }
     const r=await fetch(key);
     if(r.ok&&!r.redirected)await cache.put(key,r.clone()).catch(()=>{});
     return r;
