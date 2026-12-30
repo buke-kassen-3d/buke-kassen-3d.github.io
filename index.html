@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#141817">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>武家合戦3D v195</title>
+<title>武家合戦3D v196</title>
 <meta name="app-id" content="buke-kassen-3d">
 <meta name="description" content="武士と足軽、千の兵を丸で囲んで指揮する戦国合戦ゲーム。家紋を掲げ、関東から国を攻め取り天下統一をめざせ。">
 <meta property="og:type" content="website">
@@ -1492,8 +1492,12 @@ async function newGame(level,tut,replay){
   // remember the veterans this battle began with: a replay of it starts with the same army
   S.startUnits=replay==null&&camp?(camp.units||[]).map(u=>({...u})):[];S.startMoved=!!(camp&&(camp.moved||camp.unitsMoved));
   if(KT)ktLoadCastles();// 国盗り: your castles in these provinces stand where you built them
-  if(!tut&&!(KT&&KT.def)){fortifyEnemy();if(KT)ktFortNow();}
+  if(!tut){
+    if(KT?.def)ktFieldCamp();
+    else{fortifyEnemy();if(KT)ktFortNow();}
+  }
   rebuildHQFields();
+  if(KT?.columns)warDeployColumns(KT);
   buildTrenchLayer();computeFog();
   ld.hidden=true;
   homeView();updateButtons();renderFortChips();
@@ -1521,9 +1525,9 @@ function fieldWorks(){
   S.trenches.forEach((t,i)=>{if(intact(t)){idx[i]=trenches.length;trenches.push({x:t.x,y:t.y,l:idx[t.l]??-1});}});
   return {castles:S.ents.filter(e=>standing(e)||(nationWon()&&capturedDefence(e))).map(e=>({x:e.x,y:e.y,...workKind(e)})),trenches};
 }
-function restoreWork(c,x,y){
+function restoreWork(c,x,y,side=0){
   if(!K[c.k]?.build||c.k==='hq'||!passable(x,y)||(K[c.k].dock&&!nearWater(x,y,40)))return;
-  const e=mk(0,c.k,x,y);if(e.k.pit)e.n=c.n||0;return e;
+  const e=mk(side,c.k,x,y);if(e.k.pit)e.n=c.n||0;return e;
 }
 // Remap links only to points actually placed, even when some points are outside this map.
 function restoreMoat(points,project,onPlaced){
@@ -1783,6 +1787,10 @@ function refreshRoutes(){
   const masks=[],groups=new Map();
   for(const [k,f] of S.fcache)if(!f.w)S.fcache.delete(k);
   S.fhq=[1,0].map((side,i)=>enqueueRoute(goalCells(HQP[side].x,HQP[side].y,34),S.fhq[i]));
+  for(const w of S.approaches||[]){
+    const goals=goalCells(w.x,w.y,14);
+    w.field=goals.length?enqueueRoute(goals,w.field):{};
+  }
   for(const e of S.ents){
     if(e.st!=='move'||!e.fld||e.k.build||e.k.ship||e.fld===POST_PATH)continue;
     const avoid=e.noWall===e.fld,x=e.gx??e.ax,y=e.gy??e.ay;
@@ -1967,7 +1975,7 @@ function spawn(side,kind,x,y,n,relief=false){
   if(S.kt&&side===0){
     if(relief){if(N>ktReliefLeft(kind))return false;}
     else if(N>ktMainRoom())return false;
-  }else if(count(side)+N>CAP)return false;
+  }else if(count(side)+N>(side&&S.kt?warEnemyLimit(S.kt):CAP))return false;
   const y0=side===0?PZ+5:EZ0+5,y1=side===0?H-5:EZ-5;
   const hk=k.horse,cols=hk?3:(kind==='archer'?4:5),sp=hk?12:9.5,rows=Math.ceil(N/cols);
   const sq={id:SQID++,side,kind};S.squads.set(sq.id,sq);
@@ -2560,7 +2568,7 @@ function tryColumn(es,i,dt){
   const limit=Math.min(es.length,i+COLUMN_MAX);
   for(;end<limit;end++){
     const u=es[end];
-    if(u.side!==side||u.st!==a.st||u.k!==k||u.sm!==a.sm||u.tg||u.lord||u.boardOn||
+    if(u.side!==side||u.st!==a.st||u.k!==k||u.sm!==a.sm||u.approach!==a.approach||u.tg||u.lord||u.boardOn||
        u===S.hero||u.hp<=0||u.hsp||u.trap>0||u.chargeT>0||(u.yldT||0)>S.t||
        Math.abs(u.x-a.x)>160||Math.abs(u.y-a.y)>160)break;
     if(moving&&(u.fld!==field||u.gx!==a.gx||u.gy!==a.gy||
@@ -2727,6 +2735,9 @@ function step(dt){
   }
   for(let i=0,retry=0,columnRetry=0;i<es.length;){
     const e=es[i],moving=e.st==='move';
+    if(e.warFrom&&S.phase==='build'&&e.st==='hold'&&!e.tg&&!e.boardOn){
+      e.rt-=dt;e.cdT-=dt;i++;continue;
+    }
     if(fast&&fast.tick>1&&e.rt>dt&&e.st==='hold'&&!e.k.build&&e.sector!=null&&
        !(sectors[e.sector]&32)&&!e.tg&&!e.boardOn&&!e.trap&&!(e.yldT>S.t)){
       let status=fast.sleep[e.sector];
@@ -2791,7 +2802,10 @@ function step(dt){
   if(!S.over){if(S.hq[1].hp<=0){if(S.kt&&S.kt.def&&!S.kt.via)S.kt.counter=1;endGame(true);}else if(S.hq[0].hp<=0)endGame(false);}
 }
 function startBattle(){
-  S.phase='battle';S.buildLeft=0;if(S.kt)try{ktNanori();}catch(e){}
+  S.phase='battle';S.buildLeft=0;if(S.kt){
+    if(!S.ktSim&&S.kt.columns?.some(c=>c.via))warAnnounce(S.kt);
+    else try{ktNanori();}catch(e){}
+  }
   for(const e of S.ents){
     if(e.k.build)continue;
     if(e.side===0){if(e.st!=='move'){e.st='hold';e.ax=e.x;e.ay=e.y;}}
@@ -2883,10 +2897,11 @@ function steerRanks(){
     // At contact the wings are free to close at a gallop. There is no damage or speed buff.
     if(contact||Math.hypot(x-HQP[0].x,y-HQP[0].y)<210){group.loose=S.t+4;continue;}
     if(S.t<group.loose||!passable(x,y))continue;
-    const route=S.fhq[1],dir=fieldDir(route,{x,y});if(!dir)continue;
+    const waypoint=men[0].approach&&warPath(men[0]);
+    const route=waypoint?waypoint.field:S.fhq[1],dir=fieldDir(route,{x,y});if(!dir)continue;
     // On a clear stretch, ignore small differences between neighbouring path cells.
     let [fx,fy]=dir;
-    const gx=HQP[0].x-x,gy=HQP[0].y-y,L=Math.hypot(gx,gy);
+    const goal=waypoint||HQP[0],gx=goal.x-x,gy=goal.y-y,L=Math.hypot(gx,gy);
     const clear=openGround(x-85,y-85,x+85,y+85);
     if(clear&&(fx*gx+fy*gy)>.5*L&&los(x,y,x+gx/L*190,y+gy/L*190)){fx=gx/L;fy=gy/L;}
     for(const u of men){
@@ -2909,7 +2924,9 @@ function steerRanks(){
   }
 }
 function marchDir(field,u){
-  return u.rankV&&u.st==='adv'&&!u.tg?u.rankV:fieldDir(field,u);
+  if(u.rankV&&u.st==='adv'&&!u.tg)return u.rankV;
+  const w=u.approach&&u.st==='adv'&&field===S.fhq[1]&&warPath(u);
+  return w?fieldDir(w.field,u)||fieldDir(field,u):fieldDir(field,u);
 }
 // Start the main body near the forward edge of its deployment zone.
 // Keep existing placement if the line meets water, a cliff or a crowd.
@@ -2929,7 +2946,7 @@ function musterSpot(kind){
 // A work needs an actual garrison. Assign a limited number of existing
 // guards to nearby posts, leaving reserves to answer attacks on the camp.
 function staffWorks(){
-  if(S.t<(S.staffAt||0)||S.kt?.def)return;
+  if(S.t<(S.staffAt||0))return;
   S.staffAt=S.t+3;
   const guards=[],works=[];
   for(const u of S.ents){
@@ -3092,6 +3109,15 @@ function flankOrder(u,w,next,index){
   u.ax=passable(x,y)?x:w.x;u.ay=passable(x,y)?y:w.y;u.rt=0;u.tg=null;
 }
 function launchHost(us){
+  if(S.kt?.columns){
+    const groups=new Map();
+    for(const u of us){
+      if(!groups.has(u.warFrom))groups.set(u.warFrom,[]);
+      groups.get(u.warFrom).push(u);
+    }
+    for(const group of groups.values())sendArmy(group);
+    return;
+  }
   const flank=S.assault?S.assault.flanking:S.commander===KT_STYLES.T;
   if(!flank||us.length<(S.assault?48:20)){sendArmy(us);return;}
   const w=wingRoute(HQP[1],HQP[0],S.assault?265:320);
@@ -3115,7 +3141,7 @@ function launchHost(us){
   }
   sendArmy(line);
 }
-function aiKtWave(){const style=S.commander,K_=S.kt,left=ktSum(S.epool),tot=Math.min(KT_MAXG,ktSum(K_.eArmy)+(K_.supported||0)+(K_.eBackIn?ktSum(K_.eBack.g):0));
+function aiKtWave(){const style=S.commander,K_=S.kt,left=ktSum(S.epool),tot=Math.min(warEnemyLimit(K_),ktSum(K_.eArmy)+(K_.supported||0)+(K_.eBackIn?ktSum(K_.eBack.g):0));
   
   if(S.thT<.8)coreGuards();
   const free=S.ents.filter(e=>e.side===1&&!e.k.build&&!e.k.ship&&!e.boardOn&&!e.onSortie&&!e.guard&&e.st==='hold'&&!eCut(e.x,e.y));
@@ -3357,6 +3383,7 @@ const FLANK_R=150;
 // soldiers standing right behind their own palisade or wall cannot be caught in a pincer
 function behindWall(x,y,side){if(!(marchFlags(x,y,x,y,2)&4))return false;let hit=false;queryG(bgrid,x,y,40,o=>{if(hit||o.side!==side||o.hp<=0||!o.k.hw)return;if(Math.abs(o.x-x)<=o.k.hw+10&&Math.abs(o.y-y)<26)hit=true;});return hit;}
 function computeFlanks(){
+  if(S.kt?.columns&&S.phase==='build'){S.flankPts=[];return;}
   // a squad is caught in a pincer when enemy squads stand on opposite sides of it (within FLANK_R)
   const agg=new Map();
   for(const e of S.ents){if(e.k.build||e.hp<=0||e.sq==null||e.trap>0)continue;let a=agg.get(e.sq);if(!a){a={x:0,y:0,n:0,side:e.side,id:e.sq};agg.set(e.sq,a);}a.x+=e.x;a.y+=e.y;a.n++;}
@@ -5498,6 +5525,7 @@ function render(){
     for(const g of S.ents){if(!g.k.gen||g.side!==0||!inV(g.x,g.y,20))continue;const[a,b]=upr(g.x,g.y),fz=Math.max(10,11/cam.z);
       ctx.font=`800 ${fz}px "Shippori Mincho B1",serif`;const t=(g.cmd==='atk'?TT('攻勢','Attack'):TT('死守','Hold'))+(g.retN?' '+g.retN:'');ctx.fillStyle='rgba(0,0,0,.6)';ctx.fillText(t,a+1,b-44+1);ctx.fillStyle=g.cmd==='atk'?'#ff9a6a':'#ffe39a';ctx.fillText(t,a,b-44);}}
   // names of the armies brought from earlier provinces, over each group
+  warDrawOrigins(ctx);
   if(S.t-(S.armyT??-9)>.5){S.armyT=S.t;const m=new Map();for(const e of S.ents){if(!e.vet||e.hp<=0||e.side!==0)continue;const k=e.army||'';let a=m.get(k);if(!a){a={x:0,y:0,n:0};m.set(k,a);}a.x+=e.x;a.y+=e.y;a.n++;}
     S.armyL=[...m].filter(([k,a])=>k&&a.n>=3).map(([k,a])=>({nm:k,x:a.x/a.n,y:a.y/a.n,n:a.n}));}
   if(S.armyL&&S.armyL.length){ctx.textAlign='center';const fz=Math.max(10,12/cam.z);ctx.font=`800 ${fz}px "Shippori Mincho B1",serif`;
@@ -9356,6 +9384,7 @@ function overlay(){ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.h
   for(const g of S.ents){if(!g.k.gen||g.side!==0||HERO.on)continue;const[a,b]=upr(g.x,g.y),fz=Math.max(10,11/cam.z);ctx.font=`800 ${fz}px "Shippori Mincho B1",serif`;const t=(g.cmd==='atk'?TT('攻勢','Attack'):TT('死守','Hold'))+(g.retN?' '+g.retN:'');ctx.fillStyle='rgba(0,0,0,.6)';ctx.fillText(t,a+1,b-44+1);ctx.fillStyle=g.cmd==='atk'?'#ff9a6a':'#ffe39a';ctx.fillText(t,a,b-44);}
   if(!HERO.on&&S.armyL&&S.armyL.length){const fz=Math.max(10,12/cam.z);ctx.font=`800 ${fz}px "Shippori Mincho B1",serif`;
     for(const a of S.armyL){const[x,y]=upr(a.x,a.y),t=armyLabel(a.nm)+' '+a.n,w=ctx.measureText(t).width+fz*.9,yy=y-fz*3.2;ctx.fillStyle='rgba(28,22,12,.72)';ctx.fillRect(x-w/2,yy-fz*1.05,w,fz*1.45);ctx.fillStyle=VETC;ctx.fillRect(x-w/2,yy-fz*1.05,fz*.22,fz*1.45);ctx.fillStyle='#f6e7bd';ctx.fillText(t,x,yy);}}
+  warDrawOrigins(ctx);
   if(S.t-(S.armyT??-9)>.5){S.armyT=S.t;const m=new Map();for(const e of S.ents){if(!e.vet||e.hp<=0||e.side!==0)continue;const k=e.army||'';let a=m.get(k);if(!a){a={x:0,y:0,n:0};m.set(k,a);}a.x+=e.x;a.y+=e.y;a.n++;}
     S.armyL=[...m].filter(([k,a])=>k&&a.n>=3).map(([k,a])=>({nm:k,x:a.x/a.n,y:a.y/a.n,n:a.n}));}
   for(const f of S.fx){if(f.ty!=='text')continue;const k=f.life/f.max,[a,b]=upr(f.x,f.y);ctx.globalAlpha=Math.min(1,k*2);ctx.font=`700 ${Math.max(11,11/cam.z)}px "Zen Kaku Gothic New",sans-serif`;ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillText(f.txt,a+.7,b+.7);ctx.fillStyle='#ffe29a';ctx.fillText(f.txt,a,b);ctx.globalAlpha=1;}
@@ -10021,6 +10050,21 @@ function warSeparate(kt){
   for(const [p,e] of Object.entries(kt.en)){
     if(e.house!==p&&(KT_SEPARATE.has(p)||KT_SEPARATE.has(e.house))){e.house=p;changed=true;}
   }
+  if(kt.war.pending.length>1){
+    const old=kt.war.pending;
+    const rows=warCandidates(kt.day,new Set(),null,true);
+    let best=null;
+    for(const target of old){
+      const group=rows.filter(r=>r.to===target.to&&old.some(o=>o.from===r.from));
+      for(const r of group){
+        const order=old.find(o=>o.from===r.from);
+        r.stock=Math.min(r.stock,ktSum(order.g));
+      }
+      const merged=warJoin(group);
+      if(merged&&(!best||warStrength(merged)>warStrength(best)))best=merged;
+    }
+    kt.war.pending=[best||old[0]];changed=true;
+  }
   for(const r of kt.war.pending){
     if(!r.backs?.length)continue;
     const a=r.backs.filter(c=>!KT_SEPARATE.has(c.from)&&!KT_SEPARATE.has(r.from));
@@ -10083,7 +10127,7 @@ function warMusterGoals(day){
   const stage=warStage(),goals={};
   if(day<KT_FIRST_RAID-30||SAVE.kt.war.pending.length)return goals;
   for(const r of warCandidates(day,new Set(),null,true)){
-    const target=Math.min(KT_MAXG,Math.max([0,780,1400,2000][stage],
+    const target=Math.min(KT_MAXG,Math.max([0,780,2000,2000][stage],
       Math.ceil(r.guard*(1.10+.14*warFortWeight(SAVE.kt.own[r.to])))+60));
 
     goals[r.from]=Math.max(goals[r.from]||0,Math.ceil(target/(1-warReserve(stage))));
@@ -10205,7 +10249,7 @@ function warRivalries(day,blocked){
   const pairs=[],goals=warQuietMonths(day)>=2?warMusterGoals(day):{};
   for(const a in en){
     // These armies can still be attacked while assembling.
-    if(war.muster?.origins.includes(a)||goals[a]&&ktSum(en[a].g)<goals[a])continue;
+    if(goals[a]&&ktSum(en[a].g)<goals[a])continue;
     const A=en[a];if(KT_SEPARATE.has(a)||(A.rest||0)>day||blocked.has(a)||!warEligible(a))continue;
     const n=ktSum(A.g);if(n<180)continue;
     for(const b of ktAdj()[a]){
@@ -10250,7 +10294,7 @@ function warSupport(p,exclude=new Set(),budget=1000,room=KT_MAXG-ktSum(SAVE.kt.e
   }
   return list;
 }
-// Up to three active fronts, each with its own 2,000 places including later arrivals.
+// Each origin has a 2,000 troop allowance. A coalition fights one battle.
 // Orders reserve entire origins; only settlement removes troops from the map.
 function warChance(n){return n<5?0:n<10?.45:n<20?.60:.75;}
 function warStrength(r){return ktSum(r.g)+(r.backs||[]).reduce((n,b)=>n+ktSum(b.g),0);}
@@ -10332,156 +10376,104 @@ function warPlan(row,blocked,limit,mobilize){
   if(effective<need)return null;
   return {from,to,...(row.via?{via:row.via}:{}),g:ktReliefSplit(SAVE.kt.en[from].g,n),backs};
 }
-// Reserve all the main origins before assigning any support. If two
-// commanders need the same support, give the weaker force first choice.
-function warAssemble(rows,blocked){
-  const used=new Set(blocked);
-  for(const r of rows){
-    if(used.has(r.from))return null;
-    used.add(r.from);
+// One order per objective. Each border army has a separate roster. A
+// friendly province one hop behind can join once, even via two routes.
+function warJoin(rows){
+  const direct=rows.filter(r=>!r.via&&!KT_SEPARATE.has(r.from));
+  if(!direct.length)return null;
+  direct.sort((a,b)=>b.stock-a.stock);
+  const lead=direct[0],seen=new Set(),columns=[],g={};
+  const border=new Set(direct.map(r=>r.from)),A=ktAdj();
+  for(const r of [...direct,...rows.filter(x=>x.via)]){
+    if(r.to!==lead.to||seen.has(r.from)||KT_SEPARATE.has(r.from))continue;
+    let via=r.via;
+    if(via&&!border.has(via)){
+      via=direct.find(d=>A[d.from].has(r.from)&&warFriendly(d.house,r.house))?.from;
+      if(!via)continue;
+    }
+    const n=r.stock>=KT_MAXG?KT_MAXG:r.stock-Math.ceil(r.stock*warReserve(r.stage));
+    const part=ktReliefSplit(SAVE.kt.en[r.from].g,n);
+    if(!part)continue;
+    columns.push({from:r.from,via:via||null,g:part});
+    ktAdd(g,part);seen.add(r.from);
   }
-  const fronts=[];
-  const order=rows.slice().sort((a,b)=>a.stock-a.guard-(b.stock-b.guard));
-  for(const r of order){
-    const plan=warPlan(r,used,KT_MAXG,true);
-    if(!plan)return null;
-    for(const c of plan.backs)used.add(c.from);
-    fronts[rows.indexOf(r)]=plan;
-  }
-  if(fronts.length>1)for(const p of fronts){p.dual=true;p.fronts=fronts.length;}
-  return fronts;
+  if(columns.length<2)return null;
+  const fort=warFortWeight(SAVE.kt.own[lead.to]),n=ktSum(g);
+  const need=Math.max(80,Math.ceil(Math.min(lead.guard,KT_MAXG)*(.84+.15*fort)));
+  if(n<need||lead.guard>KT_MAXG&&n<KT_MAXG)return null;
+  return {from:lead.from,to:lead.to,columns,g,backs:[]};
 }
-function warPair(first,second){return warAssemble([first,second],new Set());}
-function warRank(rows,blocked){
-  const ranked=[];
-  for(const r of rows){
-    const force=warPlan(r,blocked,KT_MAXG,true);
-    if(!force)continue;
-    r.value=warObjective(r,force)+warStrength(force)/KT_MAXG*.8-(r.via?.12:0);
-    ranked.push(r);
-  }
-  return ranked.sort((a,b)=>b.value-a.value);
+function warSources(e){return e.columns||[{from:e.eFrom||e.from,g:e.eArmy||e.g,via:e.via}];}
+function warCommit(e,day){
+  for(const c of warSources(e))SAVE.kt.en[c.from].cd=day+120;
 }
-// Search for distinct fronts, with a bounded budget for very large maps.
-// Recheck strength after reserving origins, never launch a token third column.
-function warOperation(ranked,blocked,max,allowVia=false){
-  for(let size=max;size>0;size--){
-    let tries=0;
-    for(const lead of ranked){
-      if(!allowVia&&lead.via)continue;
-      if(size===1)return warAssemble([lead],blocked);
-      const rest=ranked.filter(r=>r.from!==lead.from&&r.to!==lead.to);
-      const score=r=>r.value+(warFriendly(r.house,lead.house)?.45:0);
-      rest.sort((a,b)=>score(b)-score(a));
-      for(let i=0;i<rest.length&&tries<96;i++){
-        const b=rest[i];
-        if(size===2){
-          tries++;
-          const pair=warAssemble([lead,b],blocked);if(pair)return pair;
-        }else for(let j=i+1;j<rest.length&&tries<96;j++){
-          const c=rest[j];
-          if(c.from===b.from||c.to===b.to)continue;
-          tries++;
-          const trio=warAssemble([lead,b,c],blocked);if(trio)return trio;
-        }
-      }
-      if(tries>=96)break;
+function warCharge(e){
+  for(const c of warSources(e)){
+    const home=SAVE.kt.en[c.from];
+    if(home)ktAdd(home.g,c.g,-1);
+  }
+}
+function warEnemyLimit(b){
+  return b?.columns?b.columns.length*KT_MAXG:KT_MAXG;
+}
+// Rank the combined army against one garrison. A weak column may join a
+// stronger one even when it could not have taken the objective alone.
+function warOptionsFor(rows,blocked,cap,away=false){
+  const byTarget=new Map(),options=[];
+  for(const row of rows){
+    if(!byTarget.has(row.to))byTarget.set(row.to,[]);
+    byTarget.get(row.to).push(row);
+  }
+  for(const group of byTarget.values()){
+    const joint=group[0].stage?warJoin(group):null;
+    if(joint){
+      const lead=group.find(r=>r.from===joint.from);
+      const value=warObjective(lead,joint)+.75+Math.log2(joint.columns.length)*.65;
+      options.push({row:lead,plan:joint,value});
+      continue;
+    }
+    for(const r of group){
+      if(r.via&&!away&&r.quiet<2)continue;
+      const plan=warPlan(r,blocked,cap,away||r.stage>=2);
+      if(plan)options.push({row:r,plan,value:warObjective(r,plan)});
     }
   }
-  return [];
-}
-// Forecast only for scheduling. On departure all three plans are rebuilt
-// from current garrisons, with no advance credit for future recruits.
-function warRendezvous(rows,stage,day){
-  const goal=warMusterGoals(day),ready=[];
-  for(const r of rows){
-    const wanted=goal[r.from];
-    if(!wanted||r.stock+2*Math.max(warLevy(stage),Math.ceil(wanted/5))<wanted)continue;
-    ready.push(r);
-  }
-  ready.sort((a,b)=>b.stock-a.stock);
-  const different=(a,b)=>a.from!==b.from&&a.to!==b.to;
-  for(const a of ready){
-    if(a.via)continue;
-    for(const b of ready){
-      if(!different(a,b))continue;
-      const c=ready.find(c=>different(a,c)&&different(b,c));
-      if(c)return {until:day+60,origins:[a.from,b.from,c.from]};
-    }
-  }
-  return null;
+  return options.sort((a,b)=>b.value-a.value||warStrength(b.plan)-warStrength(a.plan));
 }
 function warRaids(day){
-  const {own,en,war}=SAVE.kt,n=Object.keys(own).length;
+  const {own,war}=SAVE.kt,n=Object.keys(own).length;
   if(day<KT_FIRST_RAID||war.pending.length)return [];
   const quiet=warQuietMonths(day);
-  // Space out scheduled invasions after an actual raid. Mobilization and
-  // rival wars continue. An exposed player-led expedition is still at risk.
   if(war.lastRaidDay!=null&&quiet<2)return [];
-  const none=new Set(),all=warCandidates(day,none);
-  const stage=warStage(n),cap=n<3?410:n<5?750:n<10?1400:KT_MAXG;
-  const ranked=warRank(all,none),single=[];
-  let fired=false;
-  for(const row of ranked){
-    if(row.via&&quiet<2)continue;
-    const plan=warPlan(row,none,cap,stage>=2);
-    if(plan)single.push(plan);
-    else if(!stage)continue;
-    const risk=Math.min(.45,(stage?.14:.09)*warStrength(plan||warPlan(row,none,KT_MAXG,true))/(row.guard+20)+Math.max(0,quiet-1)*.065);
-    if(Math.random()<risk)fired=true;
-  }
-  const muster=war.muster;
-  if(!muster&&!fired&&quiet<3)return [];
-  let out=[];
-  if(stage){
-    const roll=Math.random();
-    const triple=[0,.18,.42,.65][stage];
-    const fronts=muster||roll<triple||(stage>=2&&(war.noTriple||0)>=2)?3:
-      roll<warChance(n)||(war.singles||0)>=2?2:1;
-    if(fronts>1){
-      const attack=warOperation(ranked,none,fronts,quiet>=2);
-      if(fronts===3&&stage>=2){
-        const aim=stage===3?6000:4200;
-        if(attack.length<3||attack.reduce((n,p)=>n+warStrength(p),0)<aim){
-          const order=muster||warRendezvous(all,stage,day);
-          if(order&&day<order.until&&quiet<5){war.muster=order;return [];}
-        }
-      }
-      if(attack.length>1)out=attack;
-    }
-  }
-  delete war.muster;
-  if(!out.length&&single.length)out=[single[0]];
-  for(const r of out)en[r.from].cd=day+120;
-  return out;
+  const none=new Set(),cap=n<3?410:n<5?750:n<10?1400:KT_MAXG;
+  const options=warOptionsFor(warCandidates(day,none),none,cap);
+  if(!options.length)return [];
+  const {plan,row}=options[0];
+  const risk=Math.min(.65,(row.stage?.14:.09)*warStrength(plan)/(row.guard+20)+Math.max(0,quiet-1)*.065);
+  if(quiet<3&&Math.random()>=risk)return [];
+  warCommit(plan,day);
+  return [plan];
 }
-// The player's expedition is already one front. At most two independent
-// raids can open elsewhere. Neither may use the besieged army or its relief.
+// A raid during the player's march can also be a joint assault. Never
+// assign the besieged province or any of its relief forces a second time.
 function warAwayOrder(b){
   const {own,war,day}=SAVE.kt,n=Object.keys(own).length,month=Math.floor(day/30);
   if(day<KT_FIRST_RAID||!warChance(n)||war.pending.length||war.awayMonth===month)return null;
   const blocked=new Set([b.target,...b.backs.map(c=>c.from)]);
   const targetHouse=warHouse(b.target);
-  const rows=warRank(warCandidates(day,blocked,b),blocked);
-  if(!rows.length)return null;
-  rows.sort((a,c)=>Number(warKin(c.house,targetHouse))-Number(warKin(a.house,targetHouse))||c.value-a.value);
+  const options=warOptionsFor(warCandidates(day,blocked,b),blocked,KT_MAXG,true);
+  if(!options.length)return null;
   war.awayMonth=month;
-  const roll=Math.random();
-  if(roll>=warChance(n))return null;
-  const q=warOperation(rows,blocked,roll<[0,.18,.42,.65][warStage(n)]?2:1,true);
-  for(const plan of q){
-    if(warKin(warHouse(plan.from),targetHouse))plan.assists=targetHouse;
-    plan.away=true;
-  }
-  if(q.length>1)b.awaySecond=q[1];
-  return q[0]||null;
+  if(Math.random()>=warChance(n))return null;
+  const {plan}=options[0];
+  if(warKin(warHouse(plan.from),targetHouse))plan.assists=targetHouse;
+  plan.away=true;
+  return plan;
 }
 function warQueueAway(b,res){
-  const kt=SAVE.kt;
-  if(!b.awayOrder||b.def||kt.war.pending.length)return;
-  const raids=[b.awayOrder,b.awaySecond].filter(r=>r&&kt.en[r.from]&&kt.own[r.to]);
-  for(const r of raids){kt.en[r.from].cd=kt.day+120;kt.war.pending.push(r);}
-  if(raids.length){delete kt.war.muster;kt.war.lastRaidDay=kt.day;res.away=raids[0];res.awaySecond=raids[1];}
+  const kt=SAVE.kt,r=b.awayOrder;
+  if(!r||b.def||kt.war.pending.length||!kt.own[r.to]||warSources(r).some(c=>!kt.en[c.from]))return;
+  warCommit(r,kt.day);kt.war.pending.push(r);kt.war.lastRaidDay=kt.day;res.away=r;
 }
 
 function warMonth(day){
@@ -10491,11 +10483,12 @@ function warMonth(day){
   war.pending=warRaids(day);
   if(war.pending.length){
     war.lastRaidDay=day;
-    war.noTriple=war.pending.length===3||warStage()<2?0:Math.min(2,(war.noTriple||0)+1);
-    war.singles=war.pending.length>1||!warStage()?0:Math.min(2,(war.singles||0)+1);
   }
   const locked=new Set();
-  for(const e of war.pending){locked.add(e.from);if(e.via)locked.add(e.via);for(const r of e.backs)locked.add(r.from);}
+  for(const e of war.pending){
+    for(const c of warSources(e)){locked.add(c.from);if(c.via)locked.add(c.via);}
+    for(const c of e.backs)locked.add(c.from);
+  }
   warRivalries(day,locked);
   return war.pending[0];
 }
@@ -10508,20 +10501,48 @@ function warPreview(list){
   if(!list?.length)return '';
   return '<p><small>'+TT('敵援軍の到着予定　','Expected enemy reinforcements · ')+list.map(r=>(r.ally?warName(r.ally)+TT('の援軍・',' relief · '):'')+pn(r.from)+' '+ktSum(r.g)+TT('人','')+'（'+r.at+TT('秒','s')+'）').join(' · ')+'</small></p>';
 }
+// Label only visible columns. Do not reveal headcounts through fog.
+function warDrawOrigins(ctx){
+  if(!S.kt?.columns||HERO.on)return;
+  if(S.t>=(S.namesAt??0)){
+    S.namesAt=S.t+.5;
+    const groups=new Map();
+    for(const e of S.ents){
+      if(!e.warFrom||e.hp<=0||e.boarded||!visAt(e.x,e.y))continue;
+      let g=groups.get(e.warFrom);
+      if(!g)groups.set(e.warFrom,g={x:0,y:0,n:0});
+      g.x+=e.x;g.y+=e.y;g.n++;
+    }
+    S.warLabels=[];
+    for(const [p,g] of groups)if(g.n>=3)S.warLabels.push({x:g.x/g.n,y:g.y/g.n,n:pn(p)});
+  }
+  const placed=[],f=Math.max(9,11/cam.z);
+  ctx.save();ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.font=`700 ${f}px "Shippori Mincho B1",serif`;
+  for(const g of S.warLabels||[]){
+    if(!visAt(g.x,g.y))continue;
+    const [x,y]=upr(g.x,g.y),w=ctx.measureText(g.n).width+f;
+    if(placed.some(p=>Math.abs(p.x-x)<(p.w+w)/2+f*.3&&Math.abs(p.y-y)<f*1.6))continue;
+    placed.push({x,y,w});
+    ctx.fillStyle='rgba(72,18,10,.83)';ctx.fillRect(x-w/2,y-3.3*f,w,1.4*f);
+    ctx.fillStyle='#ffecc9';ctx.fillText(g.n,x,y-2.6*f);
+  }
+  ctx.restore();
+}
+function warRoster(columns){
+  if(!columns)return '';
+  const line=columns.filter(c=>!c.via).length;
+  const rear=columns.length-line;
+  const total=columns.reduce((n,c)=>n+ktSum(c.g),0).toLocaleString('en-US');
+  const rows=columns.map(c=>pn(c.from)+(c.via?TT(`（${pn(c.via)}経由）`,` via ${pn(c.via)}`):'')+' '+ktSum(c.g).toLocaleString('en-US')+TT('人',''));
+  return `<p><b>${TT(`連合軍　前線${line}か国・後方${rear}か国　計${total}人`,`Joint army · ${line} front, ${rear} rear · ${total} troops`)}</b><br>
+    <small>${rows.join(' ／ ')}</small></p>`;
+}
 function warOptions(E){
-  const q=SAVE.kt.war?.pending;
-  if(!q?.length||!E.dual&&q.length<2)return '';
-  const three=E.fronts===3||q.length===3;
-  const label=three?TT('三正面戦','Three fronts'):TT('二正面戦','Two fronts');
-  const lost=E.lostFront?TT(`守備兵のいない${pn(E.lostFront)}が陥落しました`,`Unguarded ${pn(E.lostFront)} fell`):'';
-  if(q.length===1)return `<p><b>${label}・${lost||TT('残る戦線','Remaining battle')}</b></p>`;
-  const houses=[...new Set(q.map(e=>warHouse(e.from)).filter(h=>KT_HEIKE.has(h)))];
+  if(!E.columns)return '';
+  const houses=[...new Set(E.columns.map(c=>warHouse(c.from)).filter(h=>KT_HEIKE.has(h)))];
   const joint=houses.length>1?`<p><b>${TT('平家連携　','Taira alliance · ')}${houses.map(warName).join('・')}</b></p>`:'';
-  const total=q.reduce((v,e)=>v+warStrength(e),0).toLocaleString('en-US');
-  const count=q.length===3?'三':'二';
-  return `<p><b>${label}　${TT(`${count}方面から敵襲・計${total}人`,`${q.length} incoming armies · ${total} troops`)}</b>
-    ${lost}<br>${TT('先に守る国を選んでください。各方面の敵軍は援軍込みで最大2,000人です。','Choose where to defend first. Up to 2,000 enemies per front including relief.')}</p>${joint}
-    <div class="ktbtns">${q.map((e,i)=>`<button class="cb${e===E?' hot':''}" data-front="${i}" style="flex-basis:100%">${pn(e.from)}${e.via?" → "+pn(e.via):""} → ${pn(e.to)}<small>${TT('本隊 ','Main ')}${ktSum(e.g)}${TT('人','')}${e.backs?.length?TT('・後詰め ',' + relief ')+(warStrength(e)-ktSum(e.g))+TT('人',''):''}</small></button>`).join('')}</div>`;
+  return joint+warRoster(E.columns);
 }
 function warBadge(){
   const button=$('#ktWar');if(!button)return;
@@ -10575,7 +10596,7 @@ function warPanel(){
     `${warHistory(w)}
     <p><small>${TT('源平合戦期の人物を、ゆかりの土地や官職、伝承から配役しています。所属・領地はゲーム独自の設定です。蝦夷地と任那は各国が独立しています。','Leaders are from the Genpei era. Allegiances and territories are fictional. Provinces of Ezo and Mimana remain independent.')}</small></p>
     <p>${TT('勢力と領地','Houses and territory')}</p>
-    <p><small>${TT('〈平家〉の各軍は互いに攻めず、隣国から援軍を送ったり、最大三方面から連携して攻めたりします。領地と兵は各軍が別々に持ちます。','Taira allies do not attack each other. They may send relief from a neighboring province or coordinate up to three fronts. Each holds its own land and troops.')}</small></p>
+    <p><small>${TT('〈平家〉の各軍は互いに攻めず、隣国から援軍を送ったり、複数の国から一つの戦場に攻め込んだりします。領地と兵は各軍が別々に持ちます。','Taira allies do not attack each other. They may send relief from a neighboring province or attack together on one battlefield. Each holds its own land and troops.')}</small></p>
     ${[...rows].sort((a,b)=>b[1].n-a[1].n).map(([id,r])=>`<p style="border-left:6px solid ${warColor(id)};padding-left:8px"><b>${warName(id)}${warHeikeTag(id)}</b>　${r.ps.length}${TT('か国',' provinces')} · ${r.n}${TT('人',' troops')}<br><small>${r.ps.map(p=>pn(p)).join(' · ')}</small></p>`).join('')}`;
   const box=$('#ktNews');box.hidden=true;clearTimeout(box.hideTimer);
   if(w.reports.some(r=>r.unread)){
@@ -10588,6 +10609,7 @@ function warPanel(){
 // flags are shared by manual play, fast-forward, estimates and saved battles.
 function warArrivals(b){
   const list=(b.backs||[]).filter(c=>c.in);
+  if(b.columns)for(const c of b.columns)if(c.via)list.push(c);
   if(b.eBack&&b.eBackIn)list.push(b.eBack);
   return list.map(c=>({from:c.from,n:ktSum(c.g),ally:c.ally}));
 }
@@ -10607,7 +10629,8 @@ function warAidClear(){
   const el=$('#ktEnemyAid');el.hidden=true;el.textContent='';
 }
 function warAnnounce(b){
-  const text=warArrivalText(warArrivals(b));
+  const header=b.columns?TT(`${b.columns.length}か国連合軍　計${ktSum(b.eArmy).toLocaleString('en-US')}人　`,`${b.columns.length} armies · ${ktSum(b.eArmy).toLocaleString('en-US')} troops · `):'';
+  const text=header+warArrivalText(warArrivals(b));
   if(S.ktSim){
     const line=$('#ksEnemyAid');
     if(line){line.textContent=text;line.hidden=false;}
@@ -10697,18 +10720,13 @@ function ktEvent(){const E=KTV.event,kt=SAVE.kt,el=$('#ktE');if(!E||!el)return;k
   }
   const G=kt.own[E.to].g,n=ktSum(E.g),gn=ktSum(G);
   if(!gn){// nobody holds it: it falls at once
-    const other=kt.war?.pending.find(x=>x!==E&&x.to!==E.to);
-    if(E.dual&&other)other.lostFront=E.to;
-    if(kt.en[E.from])ktAdd(kt.en[E.from].g,E.g,-1);ktLose(E.to,E.from,E.g,{});warDone(E.from,E.to);KTV.event=kt.war?.pending[0]||null;el.hidden=true;save();ktColours();ktRefresh();if(!Object.keys(kt.own).length)return ktGameOver();if(KTV.event)return ktEvent();warNotify();ktMsg(TT(`守る兵のいない${pn(E.to)}が${pn(E.from)}の軍に取られた`,`${pn(E.to)}, left unguarded, fell to ${pn(E.from)}`));return;}
+    warCharge(E);ktLose(E.to,E.from,E.g,{});warDone(E.from,E.to);KTV.event=kt.war?.pending[0]||null;el.hidden=true;save();ktColours();ktRefresh();if(!Object.keys(kt.own).length)return ktGameOver();if(KTV.event)return ktEvent();warNotify();ktMsg(TT(`守る兵のいない${pn(E.to)}が${pn(E.from)}の軍に取られた`,`${pn(E.to)}, left unguarded, fell to ${pn(E.from)}`));return;}
   el.hidden=false;el.scrollTop=0;el.innerHTML=`<h3>${E.away?TT('出陣中の敵襲！','Raid during your march!'):TT('敵襲！','Invasion!')}</h3>${warOptions(E)}${E.assists?`<p><b>${TT(`平家連携　${warName(E.assists)}に呼応して${warName(warHouse(E.from))}が出陣`,`${warName(warHouse(E.from))} marched in support of ${warName(E.assists)}`)}</b></p>`:''}
-    <p>${TT(`${pn(E.from)}の軍 <b>${n}</b>人が${pn(E.to)}（守り <b>${gn}</b>人）に攻めてきた。`,`An army of <b>${n}</b> from ${pn(E.from)} is marching on ${pn(E.to)} (held by <b>${gn}</b>).`)}</p>
+    <p>${E.columns?TT(`${pn(E.to)}（守備兵${gn}人）へ複数の軍が同時に侵攻します。すべて同じ戦場で迎え撃ちます。`,`Defend ${pn(E.to)} (${gn} troops) against all columns on one battlefield.`):TT(`${pn(E.from)}の軍 <b>${n}</b>人が${pn(E.to)}（守り <b>${gn}</b>人）に攻めてきた。`,`An army of <b>${n}</b> from ${pn(E.from)} is marching on ${pn(E.to)} (held by <b>${gn}</b>).`)}</p>
     ${commanderNote(E.from,true)}${warPreview(E.backs)}<p><small>${ktGroupTxt(E.g)}</small></p>
     <p><small>${E.via?TT(`敵軍は${pn(E.via)}経由です。敵陣を落としても遠方の出陣元は占領できません。味方の援軍は「後詰めを呼ぶ」で選べます。`,`The army came via ${pn(E.via)}. Capturing its camp does not take its distant home. Request relief to call allies.`):TT('隣接国の援軍は「後詰めを呼ぶ」で人数を選べます。到着後に参戦します。反攻時は敵の留守兵も守りに加わります。','Choose how many troops to call from neighbors. They join on arrival. Enemy home guards defend against counterattacks.')}</small></p>
     <div class="ktbtns"><button class="cb hot" id="ktMeet">${TT('迎え撃つ（合戦）','Meet them in battle')}<small>${TT('途中でおまかせ可','Can auto-resolve later')}</small></button><button class="cb" id="ktAuto">${TT('守りに任せる','Leave it to the garrison')}<small>${TT('高速で布陣・防衛','Fast auto defense')}</small></button></div>
     <button id="ktInstant" class="cb wide">${TT('即時決着（部隊単位の概算）','Instant result · squad simulation')}</button>${warInvasionNews()}`;
-  for(const b of el.querySelectorAll('[data-front]'))b.onclick=()=>{
-    KTV.event=kt.war.pending[+b.dataset.front];ktEvent();
-  };
   $('#ktMeet').onclick=()=>{SFX.click();el.hidden=true;KTV.event=null;ktDefend(E);};
   $('#ktInstant').onclick=()=>{if(KTV.event!==E)return;SFX.click();el.hidden=true;KTV.event=null;ktDefend(E,'instant');};
   $('#ktAuto').onclick=()=>{SFX.click();el.hidden=true;KTV.event=null;ktAuto(E);};
@@ -10966,9 +10984,21 @@ function ktMarch(target,from,army){const kt=SAVE.kt;
   SFX.drums();cancelMid();startLevel(ktLv(target),false,'nation');}
 // meet an invasion: your garrison against their army, on that province's field
 function ktDefend(E,auto=false){const kt=SAVE.kt;
-  KT_GO={def:1,target:E.to,from:E.to,eFrom:E.from,bottom:E.to,top:E.via||E.from,via:E.via||null,noWatch:!!E.via,army:{...kt.own[E.to].g},calls:[],eArmy:{...E.g},backs:E.backs?.map(c=>({...c})),eBack:null};
+  KT_GO={def:1,target:E.to,from:E.to,eFrom:E.from,columns:E.columns,bottom:E.to,top:E.via||E.from,via:E.via||null,noWatch:!!E.via,army:{...kt.own[E.to].g},calls:[],eArmy:{...E.g},backs:E.backs?.map(c=>({...c})),eBack:null};
   const battle=KT_GO;SFX.drums();cancelMid();
-  return startLevel(ktLv(E.to),false,'nation').then(()=>{if(auto&&S?.kt===battle){if(auto==='instant')ktInstant();else ktSimBegin();}});}
+  if(auto==='instant'){
+    KT_GO=null;
+    const out=ktFormationResult(battle,false);
+    for(const r of out.arrived)r.c.in=1;
+    if(out.withdraw)battle.withdraw=true;
+    const gone=new Set(out.works.filter(w=>!w.n).map(w=>w.src));
+    const o=kt.own[battle.target];
+    if(gone.size)o.cs=o.cs.filter(c=>!gone.has(c));
+    const result=ktEnd(out.win,false,{instant:out},battle);
+    showKtEnd(result);
+    return Promise.resolve(result);
+  }
+  return startLevel(ktLv(E.to),false,'nation').then(()=>{if(auto&&S?.kt===battle){ktSimBegin();}});}
 // a province falls: the attackers hold it, your survivors fall back to the strongest neighbour you still have
 function ktLose(p,from,eg,surv){const kt=SAVE.kt,o=kt.own[p];delete kt.own[p];kt.en[p]={g:{...eg},cd:kt.day+60};if(kt.war)kt.en[p].house=warLocal(p,from);
   if(o&&((o.cs&&o.cs.length)||(o.tr&&o.tr.length)||(o.fields&&o.fields.length)))kt.en[p].keep={cs:o.cs||[],tr:o.tr||[],fields:o.fields||[]};// castles and fields wait for you to take it back// the caller takes the army off its home province
@@ -11046,7 +11076,7 @@ function ktLoadCastles(){
   for(const p of provinces){
     const o=ktWorks(p),L=S.ktLoad[p]={cs:new Set(),tr:new Set()};
     (o.cs||[]).forEach((c,i)=>{
-      const e=restoreWork(c,...px(c));if(!e)return;
+      const e=restoreWork(c,...px(c),kt.en[p]?1:0);if(!e)return;
       e.ktc=p+':'+i;L.cs.add(i);buildings.push(e);
     });
     restoreMoat(o.tr||[],px,(t,i)=>{t.ktc=p+':'+i;L.tr.add(i);});
@@ -11058,7 +11088,7 @@ function ktKeepCastles(){
   // After a lost defence the home province may already be in the enemy table.
   if(!ktWorks(home)&&kt.en[home])kt.en[home].keep={cs:[],tr:[],fields:[]};
   const cs=S.ents.filter(standing),alive=new Map(),aliveT=new Map(),where=new Map();
-  for(const e of cs)if(e.ktc)alive.set(e.ktc,e);
+  for(const e of S.ents)if(e.ktc&&e.hp>0&&!e.full)alive.set(e.ktc,e);
   for(const t of S.trenches)if(t.ktc&&intact(t))aliveT.set(t.ktc,t);
   for(const p in L){
     const o=ktWorks(p);if(!o)continue;
@@ -11087,7 +11117,7 @@ function ktKeepCastles(){
     (o.cs||(o.cs=[])).push({lo,la,...workKind(e)});
   }
   for(const t of S.trenches){
-    if(t.ktc||!intact(t)||t.enemyWork&&!kt.own[S.kt.target])continue;
+    if(t.ktc||!intact(t)||t.enemyWork&&(S.kt.def||!kt.own[S.kt.target]))continue;
     const [lo,la]=ktToGeo(t.x,t.y),link=where.get(S.trenches[t.l]);
     const p=t.enemyWork?S.kt.target:link?link[0]:owner(lo,la),o=ktWorks(p),tr=o.tr||(o.tr=[]);
     where.set(t,[p,tr.length]);tr.push({lo,la,l:link?link[1]:-1});
@@ -11334,7 +11364,7 @@ function ktOffice(p){const r=ktRegion(p);
 }
 function ktNanori(){if(S.ktSim)return;const K_=S.kt;if(!K_||EN())return;const p=K_.def?K_.eFrom:K_.target;if(!p)return;
   const id=warHouse(p),who=KT_HOUSES[id]?warName(id):ktOffice(p);
-  const line=K_.def?`我こそは${who}なり！ ${pn(K_.target)}、もらい受ける！`:`我こそは${who}なり！ この国、一歩も通さぬ！`;
+  const line=K_.columns?`${K_.columns.length}か国連合軍　${ktSum(K_.eArmy).toLocaleString('en-US')}人、${pn(K_.target)}へ進軍！`:K_.def?`我こそは${who}なり！ ${pn(K_.target)}、もらい受ける！`:`我こそは${who}なり！ この国、一歩も通さぬ！`;
   let d=document.getElementById('nanori');if(!d){d=document.createElement('div');d.id='nanori';document.body.appendChild(d);}
   d.textContent='【'+S.commander.name+'型】'+line;d.className='on';SFX.drums();clearTimeout(d._t);d._t=setTimeout(()=>{d.className='';},4200);}
 // an enemy province is already fortified when you arrive: its whole plan stands from the start, stronger the further on
@@ -11342,8 +11372,7 @@ function ktNanori(){if(S.ktSim)return;const K_=S.kt;if(!K_||EN())return;const p=
 // Rank a few continuous positions in the existing camp. Re-use the front
 // wall budget. If an island has no clear line, keep the ordinary fort.
 function ktRidgePlan(){
-  const level=S.warStage;
-  if(!level||S.kt.def)return;
+  if(S.kt.def)return;
   const h=HQP[1],line=S.ePlan.filter(p=>p.y>=h.y+220&&(p.kind==='fence'||p.kind==='wall'));
   if(line.length<5)return;
   const radius=Math.min(5,(line.length-1)>>1);
@@ -11380,10 +11409,10 @@ function ktRidgeMoat(){
   const works=S.ridge;
   if(!works?.length)return;
   works.sort((a,b)=>a.x-b.x);
-  if(S.warStage<2||works.length<5)return;
+  if(works.length<5)return;
   // Leave the ends open. One short, continuous ditch covers the centre.
   const centre=works[works.length>>1];
-  const n=Math.min(S.warStage===3?12:8,Math.floor((works.length-1)*18/13));
+  const n=Math.min([4,6,8,12][S.warStage],Math.floor((works.length-1)*18/13));
   let link=-1;
   for(let i=-n;i<=n;i++){
     const x=centre.x+i*13,y=centre.y+28;
@@ -11408,12 +11437,55 @@ function ktRidgeSlot(kind){
   }
   return best;
 }
+// An expedition digs a lighter camp with a wide central road for the host.
+// Compare height with the ground in front. On a coast shorten each wing
+// independently and move it inland instead of putting works in the sea.
+function ktFieldCamp(){
+  const h=S.hq[1],invading=S.kt.def,n=invading?3:4;
+  S.ePlan=[];S.ridge=S.ridge||[];
+  const clear=(x,y)=>y>EZ0+24&&y<EZ-38&&passable(x,y)&&passable(x,y-24)&&
+    !TR[cellOf(x,y)]&&!S.ents.some(e=>e.k.build&&Math.abs(e.x-x)<34&&Math.abs(e.y-y)<40);
+  for(const dir of [-1,1]){
+    let best=null;
+    for(const dy of (invading?[196,230,266,156,120,86]:[340,380,418,226,186,116])){
+      for(const dx of [86,124,166,56]){
+        const y=h.y+dy,line=[];
+        let score=-.0007*dx;
+        for(let i=0;i<n;i++){
+          const x=h.x+dir*(dx+36*i);
+          if(!clear(x,y))break;
+          score+=2+elev(x,y-20)-elev(x,y+36);
+          line.push({x,y});
+        }
+        if(line.length&&(!best||score>best.score))best={line,score};
+      }
+    }
+    if(!best)continue;
+    const line=best.line,mid=line[line.length>>1];
+    let link=-1;
+    for(const p of line){
+      const wall=mk(1,invading||S.level<4?'fence':'wall',p.x,p.y);
+      markBuilding(wall,true);S.ridge.push(wall);
+      for(const off of [-12,0,12]){
+        const x=p.x+dir*off,y=p.y+30;
+        if(tryTrench(x,y,link,true)==='ok'){
+          link=S.trenches.length-1;S.trenches[link].enemyWork=true;
+        }
+      }
+    }
+    if((!invading||S.warStage||dir===1)&&clear(mid.x,mid.y-54)){
+      const tower=mk(1,'tower',mid.x,mid.y-54);markBuilding(tower,true);
+    }
+  }
+}
 function ktFortNow(){const L=S.level;ktRidgePlan();
   for(const p of S.ePlan||[]){let kd=p.kind;if(kd==='fence'&&L>=4)kd='wall';if(kd==='wall'&&L>=15)kd='wall2';if(kd==='tower'&&L>=20)kd='keep';if(kd==='keep'&&L>=30)kd='keep2';
     if((kd==='keep'||kd==='keep2')&&eKeepNear(p.x,p.y))kd=L>=15?'wall2':'tower';/* one castle to an area */
-    if(!K[kd]||!passable(p.x,p.y))continue;const e=mk(1,kd,p.x,p.y);markBuilding(e,true);
+    if(!K[kd]||!passable(p.x,p.y)||TR[cellOf(p.x,p.y)]||
+       S.ents.some(e=>e.k.build&&Math.abs(e.x-p.x)<(e.k.hw&&K[kd].hw?32:17)&&Math.abs(e.y-p.y)<15))continue;
+    const e=mk(1,kd,p.x,p.y);markBuilding(e,true);
     if(p.ridge)(S.ridge||(S.ridge=[])).push(e);}
-  ktRidgeMoat();
+  if(S.ridge?.length>=5)ktRidgeMoat();else ktFieldCamp();
   S.ePlan=[];S.mp[1]=Math.max(S.mp[1],100+L*8);}
 // the enemy places its garrison from its fixed pool (no MP); returns false when nothing is left to place
 // Only the expedition can leave its home camp. Never change map totals mid-battle.
@@ -11430,7 +11502,7 @@ function ktWatchTick(K_){
   if(!w){
     if(!ktRaided(side)&&S.hq[side].hp>=S.hq[side].maxhp)return;
     const kt=SAVE.kt,province=side?kt.en[K_.eFrom]:kt.own[K_.from];
-    const pool=ktAdd({...province?.g},side?K_.eArmy:K_.army,-1);
+    const pool=ktAdd({...province?.g},side?(K_.columns?.[0].g||K_.eArmy):K_.army,-1);
     // A call from the launch province reserves those units even while in transit.
     if(!side)for(const c of K_.calls)if(c.from===K_.from)ktAdd(pool,c.g,-1);
     const n=ktSum(pool);
@@ -11477,9 +11549,101 @@ function ktWatchSettle(K_,kt){
   if(home)ktAdd(home.g,dead,-1);
   return ktSum(dead);
 }
+function warDeployColumns(b){
+  const total=ktSum(b.eArmy),h=HQP[1],lanes=new Map();
+  for(const c of b.columns)if(!c.via){
+    const x=ktToPx(...PROV_LL[c.from])[0];
+    lanes.set(c.from,{x,units:[c],n:ktSum(c.g)});
+  }
+  for(const c of b.columns)if(c.via){
+    const l=lanes.get(c.via);
+    l.units.push(c);l.n+=ktSum(c.g);
+  }
+  const groups=[...lanes.values()].sort((a,b)=>a.x-b.x);
+  // A single grid pass replaces thousands of full-army crowd checks.
+  // Land approaches must reach the defending HQ. On islands keep the
+  // army on the embarkation shore and let the existing naval AI carry it.
+  const land=S.fhq[1].D,home=S.fhq[0].D;
+  const sea=S.landing||eCut(h.x,h.y+38)&&eCut(h.x,h.y-38);
+  const ranks=S.ents.filter(e=>e.k.hw&&e.hp>0);
+  const slots=[];
+  for(const pitch of [14,12,10,8,6,4]){
+    slots.length=0;
+    for(let x=24;x<W-24;x+=pitch)for(let y=EZ-24;y>=EZ0+20;y-=pitch){
+      const i=cellOf(x,y);
+      if(!passable(x,y)||home[i]>=1e9||!sea&&land[i]>=1e9||TR[i]||
+         (x-h.x)**2+(y-h.y)**2<58**2||
+         ranks.some(e=>Math.abs(e.y-y)<8&&Math.abs(e.x-x)<e.k.hw+5))continue;
+      slots.push({x,y});
+    }
+    if(slots.length>=total)break;
+  }
+  // Only exceptionally cramped coasts need a denser staggered rear rank.
+  const available=slots.length;
+  for(let i=available;i<total;i++){
+    const p=slots[i%available]||h;
+    slots.push({x:p.x+1,y:p.y});
+  }
+  const start=S.ents.length;
+  let offset=0;
+  for(let l=0;l<groups.length;l++){
+    const group=groups[l],end=offset+group.n;
+    const a=Math.floor(offset/total*slots.length),z=Math.floor(end/total*slots.length);
+    const sector=slots.slice(a,z).sort((p,q)=>q.y-p.y||p.x-q.x);
+    let at=0;
+    const mark=warApproach(l,groups.length);
+    for(const c of group.units){
+      const positions=sector.slice(at,at+ktSum(c.g));
+      at+=positions.length;
+      // Local blocks keep each squad compact even along an irregular shore.
+      positions.sort((p,q)=>Math.floor(q.y/72)-Math.floor(p.y/72)||p.x-q.x||p.y-q.y);
+      let j=0;
+      for(const kind of ['spear','sword','cav','hcav','aka','archer','eng']){
+        for(let n=c.g[kind]||0;n>0;){
+          const sq={id:SQID++,side:1,kind};S.squads.set(sq.id,sq);
+          const take=Math.min(n,K[kind].size);n-=take;
+          for(let i=0;i<take;i++){
+            const p=positions[j++],e=mk(1,kind,p.x,p.y);
+            e.sq=sq.id;e.home={x:p.x,y:p.y};e.warFrom=c.from;e.approach=mark;
+          }
+        }
+      }
+    }
+    offset=end;
+  }
+  const d=u=>(u.x-h.x)**2+(u.y-h.y)**2;
+  const group=S.ents.slice(start).sort((a,b)=>d(a)-d(b));
+  for(let i=0;i<guardQuota(total);i++)group[i].guard=1;
+  S.epool={};S.eOut=total;
+}
+function warApproach(i,count){
+  if(S.landing||count<2)return null;
+  const lateral=2*i/(count-1)-1;
+  if(Math.abs(lateral)<.05)return null;
+  const goal=HQP[0];
+  for(const width of [.25,.19,.13,.08]){
+    const x=clamp(goal.x+lateral*W*width,60,W-60);
+    for(const dy of [590,770,960,1180]){
+      const y=goal.y-dy;
+      if(y<EZ+150||!passable(x,y)||S.fhq[1].D[cellOf(x,y)]>=1e9)continue;
+      const field=aiRoute(x,y);
+      if(field){
+        const mark={x,y,field};
+        (S.approaches||(S.approaches=[])).push(mark);
+        return mark;
+      }
+    }
+  }
+  return null;
+}
+function warPath(u){
+  const w=u.approach;
+  if(!w||u.y>=w.y-110||!w.field.nb||w.field.D[cellOf(u.x,u.y)]>=1e9)return null;
+  return w;
+}
 function ktEnemyDeploy(build,wGuard=null){const P=wGuard?wGuard.pool:S.epool;let tot=0;const w={};
-  // up to KT_MAXG on the field before the battle; past that, the rest come up from the back of the camp as room opens
-  const room=KT_MAXG-count(1);if(room<=0)return false;
+  if(!ktSum(P))return false;
+  const room=warEnemyLimit(S.kt)-count(1);if(room<=0)return false;
   if(!wGuard&&!build&&!S.eResIn&&ktSum(P)>0){S.eResIn=1;toast(FOG?TT('敵陣の奥で人馬の動く気配…','Movement deep in the enemy camp…'):TT('敵の後詰めが陣の奥から出てきた！','Enemy reserves are coming up from the back of their camp!'));}
   for(const k in P)if(P[k]>0&&K[k]){w[k]=P[k]*(k==='eng'&&build?.2:1);tot+=w[k];}
   if(!tot)return false;let r=Math.random()*tot,kind='sword';for(const k in w){r-=w[k];if(r<=0){kind=k;break;}}
@@ -11552,8 +11716,30 @@ function ktQuietTick(b){
 }
 // Survivors are pooled by type in the simulation. Return each type to
 // participating origins pro rata, distributing rounding remainders once.
-function ktReturnForce(b,alive,provinces){
-  const origins=[{from:b.def?b.eFrom:b.from,g:b.def?b.eArmy:b.army},
+function warSurvivingColumns(army,estimate=false){
+  const homes={};
+  function take(u,n){
+    if(!u.warFrom||!n||!KT_KINDS.includes(u.kind))return;
+    const g=homes[u.warFrom]||(homes[u.warFrom]={});
+    g[u.kind]=(g[u.kind]||0)+n;
+  }
+  for(const u of army){
+    if(!u.side)continue;
+    if(estimate){take(u,u.n);continue;}
+    if(u.hp<=0||u.boarded)continue;
+    take(u,1);
+    if(u.cargo)for(const v of u.cargo)if(v.hp>0)take(v,1);
+  }
+  return homes;
+}
+function ktReturnForce(b,alive,provinces,homes=null){
+  if(b.def&&b.columns&&homes!==false){
+    const remaining=homes||warSurvivingColumns(S.ents);
+    for(const c of b.columns)if(provinces[c.from]&&remaining[c.from])
+      ktAdd(provinces[c.from].g,remaining[c.from]);
+    return;
+  }
+  const origins=[...(b.columns||[{from:b.def?b.eFrom:b.from,g:b.def?b.eArmy:b.army}]),
     ...(b.def?b.backs||[]:b.calls).filter(c=>c.in)];
   if(b.def&&b.eBackIn&&b.eBack)origins.push(b.eBack);
   const parts=origins.map(c=>({c,g:{}}));
@@ -11740,7 +11926,7 @@ function* ktEstimateRounds(){
   const dead=[0,0],guardDead={},on=[0,0],slots=[0,0],aka=[0,0],shr=[0,0];
   let mp=Math.min(MPMAX,S.mp[0]+prep*S.reg[0]),time=0,progress=-1,sequence=0;
   const local=off?SAVE.kt.en[b.eFrom]:SAVE.kt.own[b.from];
-  const reserve=b.watch?{...b.watch.pool}:ktAdd({...local?.g},off?b.eArmy:b.army,-1);
+  const reserve=b.watch?{...b.watch.pool}:ktAdd({...local?.g},off?(b.columns?.[0].g||b.eArmy):b.army,-1);
   if(!b.watch&&!off)for(const c of b.calls)if(c.from===b.from)ktAdd(reserve,c.g,-1);
   if(b.noWatch)for(const kd in reserve)delete reserve[kd];
   for(const c of b.calls)if(!c.in)arrivals.push({side:0,c,at:c.at-S.t-prep});
@@ -11752,7 +11938,7 @@ function* ktEstimateRounds(){
     const side=u.side,k=u.k,n=lives.length;
     const a={x:u.x,y:u.y,ax:u.ax??u.x,ay:u.ay??u.y,side,k,kind:u.kind,lives,n,
       m:u.m||1,sm:u.sm||1,dm:u.dm||1,wait:u.trap||0,st:u.st||'hold',
-      fld:u.fld,watch,src:source,damage:0,delay:Math.max(0,u.cdT||0),
+      fld:u.fld,watch,src:source,warFrom:u.warFrom,approach:u.approach,damage:0,delay:Math.max(0,u.cdT||0),
       guard:u.guard,run:u.run||0,seq:sequence++,r:u.r||k.r};
     if(k.build){works.push(a);if(u.kind==='hq')hq[side]=a;}
     else{a.aid=!side&&!!u.army;if(!a.aid)on[side]+=n;if(u.kind==='aka')aka[side]+=n;}
@@ -11772,7 +11958,8 @@ function* ktEstimateRounds(){
     }
     if(!KT_KINDS.includes(u.kind))return null;
     // Merge only nearby fighters with matching equipment, orders and origin.
-    const key=[u.side,u.kind,u.x>>5,u.y>>5,u.st,!!u.localGuard,!!u.guard,!!u.army,
+    const shift=u.warFrom?6:5;
+    const key=[u.side,u.kind,u.warFrom,u.x>>shift,u.y>>shift,u.st,!!u.localGuard,!!u.guard,!!u.army,
       u.st==='move'?u.ax>>5:0,u.st==='move'?u.ay>>5:0].join('/');
     let a=batches.get(key);
     if(!a||a.n>=24){a=add(u,[u.hp],!!u.localGuard,null);batches.set(key,a);}
@@ -11802,7 +11989,7 @@ function* ktEstimateRounds(){
   // Near the HQ, prefer staffing existing defenses to lining everyone up in the open.
   function deploy(side,P,watch=false){
     const camp=h[side],sign=side?1:-1,initial=time===0&&prep>0;
-    let room=KT_MAXG-on[side],sent=0;
+    let room=(side?warEnemyLimit(b):KT_MAXG)-on[side],sent=0;
     if((room<=0&&(side||watch))||!ktSum(P))return;
     const worksHere=posts.filter(o=>o.side===side&&o.n&&ktWatchInside(side,o.y));
     for(const kind of KT_KINDS){
@@ -11952,7 +12139,10 @@ function* ktEstimateRounds(){
       else if(moving){
         if(Math.hypot(u.x-u.ax,u.y-u.ay)<10)u.st='hold';
         else{u.goal={x:u.ax,y:u.ay};u.path=u.fld;}
-      }else if(advance){u.goal=enemy;u.path=S.fhq[s];}
+       }else if(advance){
+        const w=u.approach&&warPath(u);
+        u.goal=w||enemy;u.path=w?w.field:S.fhq[s];
+      }
       else if(!bow&&dist(u,base)<360&&breached[s]){
         const threat=sides[opp].find(t=>!t.k.build&&dist(base,t)<200);
         if(threat)u.goal=threat;
@@ -11991,7 +12181,8 @@ function* ktEstimateRounds(){
       const g=a.watch?local:deployed;
       g[a.kind]=(g[a.kind]||0)+a.n;
     }
-    return {win,left,works,arrived,dead,guardDead,deployed,local,time,stats:{hq:fallen,works:own.length,
+    const homes=b.columns?warSurvivingColumns(army,true):null;
+    return {win,left,works,arrived,dead,guardDead,deployed,local,homes,time,stats:{hq:fallen,works:own.length,
       kept:own.filter(a=>a.n).length,hp:Math.ceil(100*(hq[0].lives[0]||0)/h[0].maxhp)}};
   }
   for(const u of army)if(!u.k.build&&ktWatchInside(1-u.side,u.y))breached[1-u.side]=true;
@@ -12030,8 +12221,158 @@ function* ktEstimateRounds(){
 }
 
 
-// Only this boundary may settle an estimate. Unsupported situations leave the
-// original field intact and continue through the ordinary simulation.
+// Resolve a campaign order without starting a 3D level. The same bounded
+// simulation handles naval, multi-HQ and mass battles already in progress.
+// Groups exchange damage simultaneously. Uncommitted reserves stay separate.
+function ktFormationResult(b,live){
+  const def=b.def?0:1,off=1-def,castle=SAVE.kt.own[b.target];
+  const pool=live?[{...S.pool},{...S.epool}]:[{...b.army},{...b.eArmy}];
+  const field=live?[ktAlive(0),ktAlive(1)]:[{},{}];
+  const local=live?ktAlive(off,true):{},guardDead={},dead=[0,0],arrived=[],pending=[];
+  const works=[],posts=[],naval=live?S.landing:!ktLandAdj(b.bottom,b.top);
+  const garrison=[0,0],height=[0,0],wound=[0,0],boats=[0,0];
+  const walls=[0,0,0],ditch=[0,0,0],line=[0,0,0],enemy=[0,0,0];
+  const hp=[0,0],max=[0,0],hq=live?S.hq[def]:null;
+  const distance=(x,y)=>Math.hypot(x-hq.x,y-hq.y);
+  const lane=x=>x< -160?0:x>160?2:1;
+  const addPost=(e,k,hp,x,d)=>{
+    const a={src:e,k,lives:[hp],n:1,lane:lane(x),d};
+    works.push(a);
+    if(d<990&&(k.hw||k.ranged||k.pit))posts.push(a);
+  };
+  let near=Infinity,relief=0,raiders=0;
+  if(live){
+    for(const u of S.ents){
+      if(u.hp<=0||u.boarded)continue;
+      const s=u.side;
+      if(u.kind==='hq'){hp[s]+=u.hp;max[s]+=u.maxhp;continue;}
+      if(u.k.build){
+        if(s===def&&!u.full)addPost(u,u.k,u.hp,u.x-hq.x,distance(u.x,u.y));
+        continue;
+      }
+      if(u.k.ship){boats[s]+=u.hp/u.maxhp*u.k.dmg;continue;}
+      if(u.k.gen||u.localGuard)continue;
+      const band=lane(u.x-hq.x);
+      garrison[s]++;wound[s]+=1-u.hp/u.maxhp;
+      if(u.army&&!s)relief++;
+      height[s]+=elev(u.x,u.y);
+      if(s===def){
+        if(distance(u.x,u.y)<990)line[band]++;
+        const enemyBase=S.hq[off];
+        if(Math.hypot(u.x-enemyBase.x,u.y-enemyBase.y)<u.k.rng+55)
+          raiders+=u.k.dmg/u.k.cd;
+      }
+      else{near=Math.min(near,distance(u.x,u.y));enemy[band]++;}
+    }
+    for(const t of S.trenches)if(intact(t)&&distance(t.x,t.y)<990)ditch[lane(t.x-hq.x)]++;
+    for(const c of S.ktCalls||[])relief+=ktSum(c.g);
+  }else{
+    // Project saved works relative to the axis of this particular invasion.
+    const [x,y]=PROV_LL[b.bottom],top=PROV_LL[b.top],cos=Math.cos(y*Math.PI/180);
+    const dx=(top[0]-x)*cos,dy=top[1]-y,L=Math.hypot(dx,dy)||1;
+    const pos=c=>{
+      const u=(c.lo-x)*cos,v=c.la-y;
+      return [(u*dy-v*dx)*4500/(L*L),Math.hypot(u,v)*4500/L];
+    };
+    for(const c of castle.cs||[])if(K[c.k]?.build&&c.k!=='hq')addPost(c,K[c.k],K[c.k].hp,...pos(c));
+    for(const t of castle.tr||[]){const [x,d]=pos(t);if(d<990)ditch[lane(x)]++;}
+    max[0]=max[1]=hp[0]=hp[1]=K.hq.hp*3;
+  }
+  for(const c of b.calls)if(!c.in)pending.push({side:0,c,at:c.at-(live?S.t:0)});
+  for(const c of b.backs||[])if(!c.in)pending.push({side:1,c,at:c.at-(live?S.battleT:0)});
+  if(b.eBack&&!b.eBackIn)pending.push({side:1,c:b.eBack,at:b.eBackAt-(live?S.battleT:0)});
+  pending.sort((a,b)=>b.at-a.at);
+  for(const p of posts)walls[p.lane]+=p.lives[0];
+  posts.sort((a,b)=>b.d-a.d);
+  const base=live?S.troopEm:Math.max(1,ktEm(ktLv(b.target)))*DIFF[SAVE.diff??1].em;
+  const power=[1,base],alt=height.map((v,i)=>v/Math.max(1,garrison[i]));
+  const high=clamp(alt[def]-alt[off],-.4,.4);
+  const spacing=live?Math.min(4600,near):4400;
+  const march=Math.ceil(spacing/44)+(naval&&spacing>800?38:0);
+  const left=s=>ktAdd({...field[s]},pool[s]);
+  const fill=s=>{
+    const room=(s?warEnemyLimit(b):KT_MAXG+relief)-ktSum(field[s]);
+    const n=Math.min(room,ktSum(pool[s]));
+    if(n<=0)return;
+    const add=ktReliefSplit(pool[s],n);
+    ktAdd(field[s],add);ktAdd(pool[s],add,-1);
+  };
+  let time=march,fallen=false,withdraw=false,win=!!b.def;
+  const loss=[0,0];
+  function harm(s,amt){
+    loss[s]+=amt;
+    const n=Math.min(ktSum(field[s]),Math.floor(loss[s]));
+    if(!n)return;
+    const gone=ktReliefSplit(field[s],n);
+    ktAdd(field[s],gone,-1);loss[s]-=n;dead[s]+=n;
+  }
+  function strength(s){
+    const g=field[s],e=field[1-s],n=ktSum(g),opp=Math.max(1,ktSum(e));
+    const horse=(e.cav||0)+(e.hcav||0)+(e.aka||0);
+    let hits=0,life=0;
+    for(const kind of KT_KINDS){
+      const v=g[kind]||0,k=K[kind];
+      const bonus=kind==='spear'?1.5*horse/opp:kind==='sword'?.5*(e.spear||0)/opp:
+        kind==='cav'?1.2*(e.archer||0)/opp:kind==='archer'?.3*(e.sword||0)/opp:0;
+      hits+=v*k.dmg/k.cd*(1+bonus)*(k.ranged?1.45:1);
+      life+=v*k.hp;
+    }
+    const fit=1-wound[s]/Math.max(1,garrison[s]);
+    return {n,hits:(hits+boats[s])*power[s],life:Math.max(1,life*fit*power[s]/Math.max(1,n))};
+  }
+  let post=0;
+  for(let round=0;round<120;round++,time+=5){
+    while(pending.length&&pending[pending.length-1].at<=time){
+      const r=pending.pop();arrived.push(r);ktAdd(pool[r.side],r.c.g);
+      if(!r.side)relief+=ktSum(r.c.g);
+    }
+    fill(0);fill(1);
+    const A=strength(off),D=strength(def);
+    if(!A.n||!D.n){
+      if(pending.length&&pending.some(r=>!ktSum(field[r.side]))){time=Math.max(time,pending[pending.length-1].at-5);continue;}
+      win=!ktSum(field[1]);if(!A.n&&!D.n)win=!!b.def;break;
+    }
+    // Only occupied positions on the approaches confer protection.
+    let cover=0;
+    for(let i=0;i<3;i++){
+      const occupied=garrison[def]?line[i]/garrison[def]:walls[i]||ditch[i]?1:0;
+      const traffic=garrison[off]?enemy[i]/garrison[off]:1;
+      const depth=walls[i]/Math.max(1800,D.n*95)+ditch[i]/Math.max(12,D.n*.18);
+      cover+=Math.min(occupied,traffic,1)*Math.min(1,depth);
+    }
+    cover=Math.min(1,cover)/(1+5*(field[off].eng||0)/A.n);
+    const ranged=((field[def].archer||0)+(field[def].hcav||0))/D.n;
+    const tide=naval&&round<3?.8:1;
+    const attack=A.hits*tide*(1-.6*cover)*(1-.24*high);
+    const defend=D.hits*(1+cover*(.45+2.6*ranged)+high*ranged);
+    const breach=spacing<140||A.n>D.n*2.6||round>10&&A.n>D.n;
+    harm(off,defend*.96/A.life);
+    harm(def,attack*.96/D.life);
+    if(cover&&post<posts.length){
+      let damage=A.hits*(.19+2*(field[off].eng||0)/A.n);
+      while(damage>0&&post<posts.length){
+        const w=posts[post],hit=Math.min(damage,w.lives[0]);
+        walls[w.lane]-=hit;w.lives[0]-=hit;damage-=hit;
+        if(w.lives[0]<=0){w.n=0;post++;}else break;
+      }
+    }
+    if(raiders>0){
+      hp[off]=Math.max(0,hp[off]-Math.max(0,Math.min(raiders,D.hits)-ktSum(local)*9)*2);
+      if(!hp[off]){win=!!off;fallen=true;break;}
+    }
+    if(breach)hp[def]=Math.max(0,hp[def]-attack*(spacing<140?.6:.21));
+    if(!hp[def]){win=!!def;fallen=true;break;}
+    if(!ktSum(field[off])&&!ktSum(pool[off])&&!pending.some(r=>r.side===off)){win=!!b.def;break;}
+    if(!ktSum(field[def])&&!ktSum(pool[def])&&!pending.some(r=>r.side===def)){win=!!def;break;}
+    if(round===119){withdraw=true;win=!!b.def;}
+  }
+  const own=live?S.ents.filter(standing).filter(e=>!e.k.pit):works.filter(p=>!p.k.pit);
+  const lost=def?0:works.filter(a=>!a.n&&!a.k.pit).length;
+  return {win,left:[left(0),left(1)],works,arrived,dead,guardDead,deployed:field[0],
+    local:off?{}:local,homes:false,time,withdraw,stats:{formation:true,hq:fallen,works:own.length,
+    kept:own.length-lost,hp:Math.ceil(100*hp[0]/Math.max(1,max[0]))}};
+}
+
 function ktInstant(){
   const battle=S;
   if(!battle?.kt||battle.over||battle.ktSim?.estimating)return;
@@ -12039,25 +12380,21 @@ function ktInstant(){
   if(HERO.on)heroLeave();
   const job=battle.ktSim={estimating:true,paused:true,losses:previous?.losses??battle.losses,kills:previous?.kills??battle.kills};
   openOv('pause',`<div class="card"><h2>${TT('陣形から戦況を計算中','Simulating formations')}</h2></div>`);
-  const rounds=ktEstimateRounds();
   function run(){
     if(S!==battle||S.ktSim!==job||S.over||running)return;
     let out;
-    try{
-      const until=performance.now()+18;
-      for(;;){
-        const step=rounds.next();
-        if(step.done){out=step.value;break;}
-        if(performance.now()>=until){setTimeout(run,0);return;}
-      }
-    }catch(err){console.error(err);}
-    if(!out){
-      S.ktSim=null;ktSimBegin();
-      S.ktSim.losses=job.losses;S.ktSim.kills=job.kills;
-      $('#ksNow').hidden=true;
-      $('#ksStatus').textContent=TT('この戦況は概算で決められないため、高速戦闘で続けます。','This situation needs detailed simulation. Continuing in fast-forward.');
-      return;
+    // Keep detailed short battles. Bound work by the number of rounds,
+    // never by device speed, so the same orders give the same outcome.
+    if(battle.ents.length<320&&ktSum(battle.pool)+ktSum(battle.epool)<260){
+      try{
+        const rounds=ktEstimateRounds();
+        for(let i=0;i<72;i++){
+          const step=rounds.next();
+          if(step.done){out=step.value;break;}
+        }
+      }catch(err){console.warn('Squad estimate unavailable',err);}
     }
+    if(!out)out=ktFormationResult(battle.kt,true);
     for(const r of out.arrived){
       if(r.c===S.kt.eBack)S.kt.eBackIn=1;
       else r.c.in=1;
@@ -12279,7 +12616,7 @@ function showKtFinish(){
     <p>${S.kt.def?TT('勝っても敵国へは反攻しません。負けるとこの国を失います。','A win holds this province without a counterattack. A loss costs you the province.'):TT('自陣が安全なら部隊をまとめて攻めます。敗れた場合、生存者は出陣元へ戻ります。','When your camp is safe, troops advance in groups. Survivors return home on defeat.')}</p>
     <p>${TT('進軍・交戦が180秒途絶えると攻撃側は撤退します。援軍待ちの間は数えません。','Attackers withdraw after 180s without progress or combat. Waiting for reinforcements is exempt.')}</p>
     <button class="big" id="kfInstant">${TT('即時決着','Instant result')}</button>
-    <p>${TT('現在の配置・堀・城壁・射程を使って部隊単位で概算し、結果を保存します。やり直しはできません。海戦や決着がつかない場合は高速戦闘で続けます。','Estimates combat by squad using positions, moats, walls and range. Saves the outcome immediately. Naval or unresolved battles use fast-forward.')}</p>
+    <p>${TT('現在の配置・堀・城壁・射程を使って部隊単位で概算し、結果を保存します。やり直しはできません。大軍・海戦・長期戦は陣形ごとの計算で決着します。','Estimates combat by squad using positions, moats, walls and range. Saves the outcome immediately. Mass, naval and prolonged battles resolve by formation.')}</p>
     <button class="cb wide" id="kfGo">${TT('高速で決着まで進める','Fast-forward battle')}</button>
     <button class="cb wide" id="kfBack">${TT('手動で続ける','Continue manually')}</button></div>`);
   $('#kfInstant').onclick=()=>{if(S===battle&&!running&&ktCanFinish()&&!S.ktSim)ktInstant();};
@@ -12287,8 +12624,8 @@ function showKtFinish(){
   $('#kfBack').onclick=resume;
 }
 
-function ktEnd(win,retreat,auto=null){
-  const kt=SAVE.kt,K_=S.kt,quick=auto?.instant,surv=quick?{...quick.left[0]}:ktRemaining(0),esurv=quick?{...quick.left[1]}:ktRemaining(1);
+function ktEnd(win,retreat,auto=null,campaign=null){
+  const kt=SAVE.kt,K_=campaign||S.kt,quick=auto?.instant,surv=quick?{...quick.left[0]}:ktRemaining(0),esurv=quick?{...quick.left[1]}:ktRemaining(1);
   let watchLost=ktWatchSettle(K_,kt);
   if(quick){
     const home=K_.def?kt.en[K_.eFrom]:kt.own[K_.from];
@@ -12300,8 +12637,8 @@ function ktEnd(win,retreat,auto=null){
   for(const c of K_.backs||[])if(c.in&&kt.en[c.from])ktAdd(kt.en[c.from].g,c.g,-1);
   if(K_.def)warDone(K_.eFrom,K_.target);
   if(K_.eBackIn&&kt.en[K_.eBack.from])ktAdd(kt.en[K_.eBack.from].g,K_.eBack.g,-1);
-  const res={win,watchLost:K_.def?0:watchLost,def:!!K_.def,target:K_.target,from:K_.from,eFrom:K_.eFrom,sent,back:ktSum(surv),lost:Math.max(0,sent-ktSum(surv)),kills:S.kills,retreat:!!retreat};
-  res.initial=ktSum(K_.army);res.reinforced=sent-res.initial;res.enemyAid=warArrivals(K_);
+  const res={win,watchLost:K_.def?0:watchLost,def:!!K_.def,target:K_.target,from:K_.from,eFrom:K_.eFrom,sent,back:ktSum(surv),lost:Math.max(0,sent-ktSum(surv)),kills:campaign?quick.dead[1]:S.kills,retreat:!!retreat};
+  res.columns=K_.columns;res.initial=ktSum(K_.army);res.reinforced=sent-res.initial;res.enemyAid=warArrivals(K_);
   // A rout transfers living troops on the field, including deployed relief
   // and passengers. Guards were never charged to the expedition's roster.
   // Take them from the home garrison after its casualties have been settled.
@@ -12315,11 +12652,11 @@ function ktEnd(win,retreat,auto=null){
     res.localSurrendered=ktSum(guards);
     res.back=ktSum(surv);
   }
-  if(auto)res.auto={lost:S.losses-auto.losses,kills:S.kills-auto.kills};
+  if(auto&&!campaign)res.auto={lost:S.losses-auto.losses,kills:S.kills-auto.kills};
   if(quick)res.instant=quick.stats;
   if(K_.withdraw){res.withdraw=true;res.returned=ktSum(K_.def?esurv:surv);}
   if(K_.def){// your province was attacked
-    if(kt.en[K_.eFrom])ktAdd(kt.en[K_.eFrom].g,K_.eArmy,-1);
+    warCharge(K_);
     if(win&&!auto&&!K_.via&&K_.counter&&kt.en[K_.eFrom]){// you broke the invaders' camp: their province is yours in turn
       // the men who went over to the enemy side hold it; the rest (and those never placed) stay home
       const fw={};for(const e of S.ents){if(e.side!==0||e.hp<=0||e.boarded||e.k.build||e.k.ship||!KT_KINDS.includes(e.kind))continue;
@@ -12328,12 +12665,12 @@ function ktEnd(win,retreat,auto=null){
       const kp=E0.keep;delete kt.en[K_.eFrom];kt.own[K_.target].g=stay;
       kt.own[K_.eFrom]={g:ktAdd({...fw},run),fields:kp?kp.fields:[],cs:kp?kp.cs:[],tr:kp?kp.tr:[]};kt.fresh=K_.eFrom;
       res.counter=1;res.fwd=ktSum(fw);res.joined=ktSum(run);}
-    else if(win&&K_.withdraw){kt.own[K_.target].g=surv;ktReturnForce(K_,esurv,kt.en);}
+    else if(win&&K_.withdraw){kt.own[K_.target].g=surv;ktReturnForce(K_,esurv,kt.en,quick?.homes);}
     else if(win){kt.own[K_.target].g=ktAdd(surv,esurv);res.joined=ktSum(esurv);}
     else{res.fled=ktLose(K_.target,K_.eFrom,esurv,surv);}}
   else if(win){const kp=kt.en[K_.target]&&kt.en[K_.target].keep;delete kt.en[K_.target];res.joined=ktSum(esurv);kt.own[K_.target]={g:ktAdd(surv,esurv),fields:kp?kp.fields:[],cs:kp?kp.cs:[],tr:kp?kp.tr:[]};kt.fresh=K_.target;}
   else{if(K_.withdraw)ktReturnForce(K_,surv,kt.own);else if(home)ktAdd(home.g,surv);kt.en[K_.target]={...kt.en[K_.target],g:esurv};}
-  ktKeepCastles();
+  if(!campaign)ktKeepCastles();
   warQueueAway(K_,res);
   if(win&&(!K_.def||res.counter))res.captured=ktCaptureWalls(res.counter?K_.eFrom:K_.target);
   res.days=0;res.rice=0;res.date=ktDate();// a battle does not use up the turn
@@ -12352,9 +12689,9 @@ function showKtEnd(r){
     <h2 style="color:${r.win?'var(--kin)':'var(--shu)'}">${r.win?TT('勝利','Victory'):r.retreat?TT('退却','Retreat'):TT('敗北','Defeat')}</h2>
     <p>${msg}</p>
     ${[r.away,r.awaySecond].filter(Boolean).map(e=>`<p style="color:var(--kin)">${TT(`出陣中に${pn(e.from)}から${pn(e.to)}へ敵襲。敵本隊は${ktSum(e.g)}人です。`,`While you were away, ${ktSum(e.g)} troops from ${pn(e.from)} marched on ${pn(e.to)}.`)}</p>`).join('')}
-    ${r.withdraw?`<p>${TT('進軍・交戦のない状態が180秒続いたため、防衛側の勝利です。','No advance or combat for 180 seconds. Defenders win.')}</p>`:''}
+    ${r.withdraw&&r.instant?.formation?`<p>${TT('長期戦で攻撃側が突破できず、防衛側の勝利です。','The attack failed to break through. The defenders held.')}</p>`:r.withdraw?`<p>${TT('進軍・交戦のない状態が180秒続いたため、防衛側の勝利です。','No advance or combat for 180 seconds. Defenders win.')}</p>`:''}
     <p>${r.def?TT(`初期守備兵 ${r.initial}人`,`Initial garrison ${r.initial}`):TT(`${pn(r.from)}から出陣 ${r.initial}人`,`From ${pn(r.from)} · ${r.initial}`)}${TT(`・到着した味方援軍 ${r.reinforced}人`,` · Allied reinforcements arrived ${r.reinforced}`)}</p>
-    ${warArrivalLine(r.enemyAid)}
+    ${warRoster(r.columns)}${warArrivalLine(r.enemyAid)}
     ${r.surrendered?`<p><b>${TT(`戦場に残った味方${r.surrendered}人が敵に帰順しました。`,`${r.surrendered} deployed survivors joined the enemy.`)}</b>${r.localSurrendered?TT(`（うち留守兵${r.localSurrendered}人）`,` (including ${r.localSurrendered} home guards)`):''}</p>`:''}
     ${r.instant?`<p style="color:var(--kin)">${TT('即時決着（部隊単位の概算）','Instant result · squad estimate')} · ${r.withdraw?TT('攻撃側撤退','Attacker withdrew'):r.instant.hq?TT('本陣陥落','HQ fell'):r.win?TT('敵の戦闘兵力が尽きました','Enemy forces depleted'):TT('味方の戦闘兵力が尽きました','Your forces depleted')}</p>
     <p>${TT('味方の防備','Your defenses')}　${TT('残存','Standing')} ${r.instant.kept} / ${r.instant.works}　${TT('本陣','HQ')} ${r.instant.hp}%</p>`:''}
@@ -12373,7 +12710,7 @@ function showKtEnd(r){
 function showKtStart(){const w=ktNatCount(),rd=ktNatRound();
   openOv('kt',`<div class="card"><h2>${TT('全国平定','Unification')}</h2>
     <p>${TT('自分の国で田を開いて米を集め、米で兵を雇い、となりの国へ攻め込む遊び方です。米は国ごとに蓄えられ、ほかの国へは兵と同じように送ります（兵を雇うときに足りない分は、同じ地方の国から均等に集めます。ほかの地方の米を使うときは確認します）。本隊は同時に2,000人まで。要請して到着した援軍は別枠で配置できます。残りは予備兵として、空きが出たら配置できます。敵国を取ると残兵と防備を引き継ぎます。敗北すると戦場に出した生存兵は敵に帰順します。未配置の兵や退却・撤退時の生存兵は対象外です。開戦後は一時停止の「残りをおまかせ」で自動決着できます。反攻を受けた側は出陣元の留守兵を自陣の守りに使えます。留守兵は自陣内だけで戦い、後詰めとは別に配置できます。MPは柵・堀・櫓などの築城にだけ使います。「次の旬へ」で10日分の米が入ります。田は各国10枚まで。開田すると次の旬から収穫が増えます。敵が攻めてくるのは5月上旬からです。地図の右上の「次の旬へ」を押すまで、敵も味方も動きません。兵を送ると遠いほど日数がかかります。となりの敵国が攻めてくることもあります。','Open fields in your provinces for rice, hire troops with it, and invade the provinces next door. Deploy up to 2,000 main troops plus reinforcements you called once they arrive. Place reserves as space opens. Conquered troops and surviving fortifications join you. On defeat, deployed survivors join the enemy. Reserves and troops who retreat or withdraw are exempt. Pause after combat starts to auto-resolve the rest. When the attacking camp is breached, troops left in the launch province can defend it. Home guards cannot leave camp. Reinforcements are separate. MP is only for building fences, moats and towers. Each turn brings ten days of rice. Open up to ten fields per province. Harvests increase from the next turn. Invasions can start in month five. Press Next turn to advance time. Troops take longer to reach places further away. Enemies next door may invade.')}</p>
-    <p>${TT('諸勢力は領地を奪い合い、前線に兵を集めます。自領5か国からは出陣中の敵襲や最大三方面の同時侵攻があります。別働隊は同勢力や平家の同盟国を1か国経由できます。敵は守備兵と防備を見て、各方面に援軍込みで最大2,000人、合計最大6,000人を動員します。守る順番は選べます。','Rivals conquer territory and muster troops at the border. From five provinces, they can raid during a march or open up to three fronts at once via one friendly province. Depending on your defenses, they can send up to 2,000 per front including relief, 6,000 total. Choose the order of defense.')}</p>
+    <p>${TT('諸勢力は領地を奪い合い、前線に兵を集めます。自領5か国からは出陣中の敵襲や連合軍の侵攻があります。攻め込む国に接する各軍と、その後方に隣接する同勢力・平家の同盟軍が同じ戦場に集まります。敵は出兵元1か国につき最大2,000人です。','Rivals fight for territory and mobilize troops. From five provinces, they can raid during your march or join forces on a single battlefield. Each border province and each friendly province one step behind can send up to 2,000 troops.')}</p>
     <p>${TT('天下布武の進み具合はそのまま残ります。','Your Conquest progress is not changed.')}</p>
     <button class="big" id="ksIzu">${TT('伊豆一国から始める','Start from Izu alone')}</button>
     ${w>0?`<button class="cb wide" id="ksNat">${TT(`天下布武${rd>1?rd+'周目':''}で取った${w}国から始める`,`Start with the ${w} provinces taken in Conquest${rd>1?' (round '+rd+')':''}`)}</button>`:''}
@@ -12547,7 +12884,7 @@ function applyLang(){
   document.querySelectorAll('.ub').forEach(b=>{const kd=b.id.slice(3),n=b.querySelector('.nm');if(n)n.textContent=kd==='cmd'?TT('指揮','Command'):nm(K[kd]);});
   try{if(S){updateButtons();hud();}else{$('#lv').textContent=TT('第1陣','Battle 1');$('#phase').textContent=TT('陣地構築','Deploy');$('#rate').textContent=TT('+8.0/秒','+8.0/s');$('#modeBtn').textContent=TT('全軍突撃','All attack');$('#startBtn').innerHTML='<i class="ico ico-saihai"></i><span>'+TT('開戦する','Start battle')+'</span>';}}catch(e){}
 }
-const APP_VER='v195';
+const APP_VER='v196';
 // brush-written labels on the home screen (Japanese only): images of the calligraphy, text kept for screen readers
 function BW(k,t){return`<span class="wimg w-${k}" role="img" aria-label="${t}"></span>`;}
 function WT(k,ja,en){return EN()?en:BW(k,ja);}
@@ -12761,7 +13098,7 @@ function showPause(){
   openOv('pause',`<div class="card">
     <h2>${TT('一時停止','Paused')}</h2>
     <p>${S.kt?pn(S.kt.target)+'　'+(S.kt.def?TT('防衛戦','Defense'):TT('攻撃戦','Attack')):nm(CFG)+'　'+lvName(MODE,S.level)}　${S.phase==='build'?TT('陣地構築','Deploying'):TT('決戦 ','Battle ')+fmt(S.battleT)}${S.forts.length?TT('　砦 ','  Forts ')+S.forts.filter(f=>f.own===0).length+'/'+S.forts.length:''}</p>
-    ${S.kt?warArrivalLine(warArrivals(S.kt)):''}
+    ${S.kt?warRoster(S.kt.columns)+warArrivalLine(warArrivals(S.kt)):''}
     <button class="big" id="pRes">${TT('再開する','Resume')}</button>
     ${ktCanFinish()?`<button class="cb wide" id="pAuto">${TT('残りをおまかせ','Auto-resolve remaining battle')}</button>`:''}
     <div class="row2"><button class="cb" id="oSnd">${sndLabel()}</button><button class="cb" id="oBgm">${bgmLabel()}</button></div>
