@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#141817">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>武家合戦3D v192</title>
+<title>武家合戦3D v194</title>
 <meta name="app-id" content="buke-kassen-3d">
 <meta name="description" content="武士と足軽、千の兵を丸で囲んで指揮する戦国合戦ゲーム。家紋を掲げ、関東から国を攻め取り天下統一をめざせ。">
 <meta property="og:type" content="website">
@@ -1961,10 +1961,13 @@ function canBuild(side,x,y,kind){
 const CROWD_R=60,CROWD_MAX=100;
 function crowdAt(side,x,y){let n=0;for(const e of S.ents)if(e.side===side&&!e.k.build&&!e.k.ship&&Math.abs(e.x-x)<CROWD_R&&Math.abs(e.y-y)<CROWD_R&&Math.hypot(e.x-x,e.y-y)<CROWD_R)n++;return n;}
 function crowded(side,kind,x,y){const k=K[kind];return !k.build&&!k.ship&&crowdAt(side,x,y)+k.size>CROWD_MAX;}
-function spawn(side,kind,x,y,n){
+function spawn(side,kind,x,y,n,relief=false){
   const k=K[kind],N=n||k.size;
   if(k.build){const e=mk(side,kind,clamp(x,8,W-8),clamp(y,8,H-8));markBuilding(e,true);return true;}
-  if(count(side)+N>CAP)return false;
+  if(S.kt&&side===0){
+    if(relief){if(N>ktReliefLeft(kind))return false;}
+    else if(N>ktMainRoom())return false;
+  }else if(count(side)+N>CAP)return false;
   const y0=side===0?PZ+5:EZ0+5,y1=side===0?H-5:EZ-5;
   const hk=k.horse,cols=hk?3:(kind==='archer'?4:5),sp=hk?12:9.5,rows=Math.ceil(N/cols);
   const sq={id:SQID++,side,kind};S.squads.set(sq.id,sq);
@@ -2703,7 +2706,13 @@ function step(dt){
   // Orders may have changed after buildGrid. Use the same sector membership
   // as the fine grid, and invalidate immediately on a mid-step arrival.
   const fast=S.ktSim;
-  if(fast){fast.tick++;fast.sleep.fill(0);}
+  if(fast){
+    if(es.length>fast.ids.length){
+      const size=Math.max(es.length+512,fast.ids.length*2);
+      fast.ids=new Int32Array(size);fast.x=new Float64Array(size);fast.y=new Float64Array(size);
+    }
+    fast.tick++;fast.sleep.fill(0);
+  }
   for(let j=0;j<es.length;j++){
     const e=es[j];if(e.st!=='move'&&e.sector!=null)sectors[e.sector]|=8<<e.side;
     if(!fast||e.k.build)continue;
@@ -10067,9 +10076,39 @@ function warThreat(p){
 }
 // At most one transfer per house per month, limited by actual manpower.
 // One strategic turn (ten days) covers the march to a neighboring seat.
-function warSupply(){
+function warReserve(stage){return [.20,.10,.14,.18][stage];}
+// Frontier garrisons build towards an expedition, including the troops
+// that must stay home. Only the monthly recruiting step can raise new men.
+function warMusterGoals(day){
+  const stage=warStage(),goals={};
+  if(day<KT_FIRST_RAID-30||SAVE.kt.war.pending.length)return goals;
+  for(const r of warCandidates(day,new Set())){
+    const target=Math.min(KT_MAXG,Math.max([0,780,1400,2000][stage],
+      Math.ceil(r.guard*(1.10+.14*warFortWeight(SAVE.kt.own[r.to])))+60));
+    if(!stage&&r.guard<500)continue;
+    goals[r.from]=Math.max(goals[r.from]||0,Math.ceil(target/(1-warReserve(stage))));
+  }
+  return goals;
+}
+function warLevy(stage){return [48,85,145,260][stage];}
+function warRecruit(day){
+  const {en}=SAVE.kt,goals=warMusterGoals(day),stage=warStage();
+  for(const p in en){
+    const b=ktBase(p),base=ktSum(b),g=en[p].g,n=ktSum(g);
+    const normal=Math.max(base,Math.min(2000,base*1.3));
+    const goal=goals[p]||0;
+    if(n<goal){
+      // Replace the regular levy for this month, never stack two levies.
+      const levy=Math.min(goal-n,Math.max(Math.round(base*.05),warLevy(stage)));
+      if(levy>0)ktAdd(g,ktReliefSplit(b,Math.min(base,levy)));
+    }else if(n<normal)for(const k in b)g[k]=Math.round((g[k]||0)+b[k]*.05);
+  }
+}
+function warSupply(day){
+  const goals=warMusterGoals(day);
   const {en}=SAVE.kt,plans=new Map(),demand={};
-  for(const p in en)if(warEligible(p))demand[p]=warThreat(p)-ktSum(en[p].g)*.65;
+  for(const p in en)if(warEligible(p))demand[p]=Math.max(warThreat(p)-ktSum(en[p].g)*.65,
+    (goals[p]||0)-ktSum(en[p].g));
   for(const p in demand){
     const e=en[p],n=ktSum(e.g);
     if(n<125||demand[p]>0)continue;
@@ -10154,6 +10193,8 @@ function warRivalries(day,blocked){
   const {en,war}=SAVE.kt;if(day-war.since<60||day%60)return;
   const pairs=[];
   for(const a in en){
+    // These armies can still be attacked while assembling.
+    if(war.muster?.origins.includes(a))continue;
     const A=en[a];if(KT_SEPARATE.has(a)||(A.rest||0)>day||blocked.has(a)||!warEligible(a))continue;
     const n=ktSum(A.g);if(n<180)continue;
     for(const b of ktAdj()[a]){
@@ -10198,7 +10239,7 @@ function warSupport(p,exclude=new Set(),budget=1000,room=KT_MAXG-ktSum(SAVE.kt.e
   }
   return list;
 }
-// Two active fronts, each with its own 2,000 places including later arrivals.
+// Up to three active fronts, each with its own 2,000 places including later arrivals.
 // Orders reserve entire origins; only settlement removes troops from the map.
 function warChance(n){return n<5?0:n<10?.45:n<20?.60:.75;}
 function warStrength(r){return ktSum(r.g)+(r.backs||[]).reduce((n,b)=>n+ktSum(b.g),0);}
@@ -10261,155 +10302,179 @@ function warCandidates(day,blocked,away){
   }
   return rows;
 }
-function warPlan(row,blocked,limit,dual){
-  const {from,to,stock,guard}=row;
-  const stage=row.stage||0,quiet=row.quiet||0;
-  const reserve=Math.ceil(stock*[.20,.10,.14,.18][stage]);
-  // If a large garrison has outgrown the opening cap, assemble a larger
-  // column from real stock. Never increase the cap against a small start.
-  const guardOnField=Math.min(guard,KT_MAXG);
-  if(quiet>=3&&!dual&&guardOnField>limit)limit=Math.min(KT_MAXG,guardOnField);
-  const mobilize=dual||quiet>=3&&stock*.60<guardOnField+20;
-  const n=Math.min(limit,mobilize?stock-reserve:Math.floor(stock*.60));
-  const backs=n<limit?warSupport(from,blocked,limit-n,KT_MAXG-n):[];
-  const force=n+backs.reduce((v,c)=>v+ktSum(c.g),0);
-  // Fortifications still influence the destination via warObjective.
-  // A well-built wall cannot veto every future expedition.
-  if(quiet>=3){
-    const required=quiet===3?.80:quiet===4?.65:quiet===5?.55:.42;
-    if(force<Math.max(35,required*(guardOnField+12)))return null;
-  }else if(force<.8*(guard+20))return null;
-  if(stage>=2&&quiet<3){
-    const c=commander(from),cost=warFortWeight(SAVE.kt.own[to]);
-    const threshold=(c===KT_STYLES.F?.90:c===KT_STYLES.D?1.10:1)+cost*(stage===3?.52:.32);
-    if(force<threshold*(guard+12))return null;
-  }
+function warPlan(row,blocked,limit,mobilize){
+  const {from,to,stock,guard,stage=0,quiet=0}=row;
+  const fort=warFortWeight(SAVE.kt.own[to]);
+  const reserve=Math.ceil(stock*warReserve(stage));
+  // The opening cap scales only to meet large garrisons. Time at peace
+  // changes readiness and frequency, never the minimum odds of an attack.
+  const need=Math.max(40,Math.ceil(guard*(.84+.15*fort)));
+  limit=Math.min(limit,KT_MAXG);
+  if(!mobilize&&quiet>=2)limit=Math.min(KT_MAXG,Math.max(limit,Math.ceil(guard*1.08)));
+  const ready=mobilize||quiet>=2||.60*stock<need;
+  const n=Math.min(limit,ready?stock-reserve:Math.floor(stock*.60));
+  if(n<Math.max(32,.64*guard))return null;
+  const backs=n<limit?warSupport(from,blocked,limit-n,limit-n):[];
+  const effective=backs.reduce((v,c)=>v+ktSum(c.g)*(c.at>90?.48:.8),n);
+  if(effective<need)return null;
   return {from,to,...(row.via?{via:row.via}:{}),g:ktReliefSplit(SAVE.kt.en[from].g,n),backs};
 }
-function warPair(first,second){
-  const used=new Set([first.from,second.from]);
-  const a=warPlan(first,used,KT_MAXG,true);
-  if(!a)return null;
-  for(const c of a.backs)used.add(c.from);
-  const b=warPlan(second,used,KT_MAXG,true);
-  if(!b)return null;
-  a.dual=b.dual=true;
-  return [a,b];
+// Reserve all the main origins before assigning any support. If two
+// commanders need the same support, give the weaker force first choice.
+function warAssemble(rows,blocked){
+  const used=new Set(blocked);
+  for(const r of rows){
+    if(used.has(r.from))return null;
+    used.add(r.from);
+  }
+  const fronts=[];
+  const order=rows.slice().sort((a,b)=>a.stock-a.guard-(b.stock-b.guard));
+  for(const r of order){
+    const plan=warPlan(r,used,KT_MAXG,true);
+    if(!plan)return null;
+    for(const c of plan.backs)used.add(c.from);
+    fronts[rows.indexOf(r)]=plan;
+  }
+  if(fronts.length>1)for(const p of fronts){p.dual=true;p.fronts=fronts.length;}
+  return fronts;
+}
+function warPair(first,second){return warAssemble([first,second],new Set());}
+function warRank(rows,blocked){
+  const ranked=[];
+  for(const r of rows){
+    const force=warPlan(r,blocked,KT_MAXG,true);
+    if(!force)continue;
+    r.value=warObjective(r,force)+warStrength(force)/KT_MAXG*.8-(r.via?.12:0);
+    ranked.push(r);
+  }
+  return ranked.sort((a,b)=>b.value-a.value);
+}
+// Search for distinct fronts, with a bounded budget for very large maps.
+// Recheck strength after reserving origins, never launch a token third column.
+function warOperation(ranked,blocked,max,away=false){
+  for(let size=max;size>0;size--){
+    let tries=0;
+    for(const lead of ranked){
+      if(!away&&lead.via)continue;
+      if(size===1)return warAssemble([lead],blocked);
+      const rest=ranked.filter(r=>r.from!==lead.from&&r.to!==lead.to);
+      const score=r=>r.value+(warFriendly(r.house,lead.house)?.45:0);
+      rest.sort((a,b)=>score(b)-score(a));
+      for(let i=0;i<rest.length&&tries<96;i++){
+        const b=rest[i];
+        if(size===2){
+          tries++;
+          const pair=warAssemble([lead,b],blocked);if(pair)return pair;
+        }else for(let j=i+1;j<rest.length&&tries<96;j++){
+          const c=rest[j];
+          if(c.from===b.from||c.to===b.to)continue;
+          tries++;
+          const trio=warAssemble([lead,b,c],blocked);if(trio)return trio;
+        }
+      }
+      if(tries>=96)break;
+    }
+  }
+  return [];
+}
+// Forecast only for scheduling. On departure all three plans are rebuilt
+// from current garrisons, with no advance credit for future recruits.
+function warRendezvous(rows,stage,day){
+  const goal=warMusterGoals(day),ready=[];
+  for(const r of rows){
+    const wanted=goal[r.from];
+    if(!wanted||r.stock+2*warLevy(stage)<wanted||r.guard>KT_MAXG)continue;
+    ready.push(r);
+  }
+  ready.sort((a,b)=>b.stock-a.stock);
+  const different=(a,b)=>a.from!==b.from&&a.to!==b.to;
+  for(const a of ready){
+    if(a.via)continue;
+    for(const b of ready){
+      if(!different(a,b))continue;
+      const c=ready.find(c=>different(a,c)&&different(b,c));
+      if(c)return {until:day+60,origins:[a.from,b.from,c.from]};
+    }
+  }
+  return null;
 }
 function warRaids(day){
   const {own,en,war}=SAVE.kt,n=Object.keys(own).length;
   if(day<KT_FIRST_RAID||war.pending.length)return [];
-  const cap=n<3?410:n<5?750:n<10?1400:3000;
-  const chance=warChance(n),none=new Set(),all=warCandidates(day,none);
-  const rows=all.filter(r=>!r.via),leaders=[];
-  const quiet=warQuietMonths(day),choices=[],bestByOrigin=new Map();
-  let muster=null;
-  for(const row of rows){
-    const regular=warPlan(row,none,cap,false);
-    const possible=regular||(chance&&warPlan(row,none,KT_MAXG,true));
-    if(!possible)continue;
-    // A viable larger expedition can also march alone when its intended
-    // partner has no eligible second target. Keep the opening cap.
-    const single=regular||(warStrength(possible)<=cap||quiet>=3?possible:null);
-    const risk=Math.min(.30,.07*warStrength(possible)/(row.guard+20)+Math.max(0,quiet-2)*.045);
-    const draw=Math.random()/risk;
-    const option={row,single,draw};
-    if(chance)leaders.push(row);
-    if(row.stage||quiet>=3){
-      row.value=warObjective(row,possible);
-      if(single&&(!muster||row.value>muster.row.value))muster=option;
-      const key=row.from+(single?'':'/dual'),old=bestByOrigin.get(key);
-      option.key=key;
-      if(!old||old.row.value<row.value)bestByOrigin.set(key,option);
-    }
-    if(draw<1)choices.push(option);
+  const quiet=warQuietMonths(day),none=new Set(),all=warCandidates(day,none);
+  const stage=warStage(n),cap=n<3?410:n<5?750:n<10?1400:KT_MAXG;
+  const ranked=warRank(all,none),single=[];
+  let fired=false;
+  for(const row of ranked){
+    if(row.via)continue;
+    const plan=warPlan(row,none,cap,stage>=2);
+    if(plan)single.push(plan);
+    else if(!stage)continue;
+    const risk=Math.min(.38,(stage?.11:.07)*warStrength(plan||warPlan(row,none,KT_MAXG,true))/(row.guard+20)+Math.max(0,quiet-2)*.055);
+    if(Math.random()<risk)fired=true;
   }
-  // Preserve the monthly roll. A commander can redirect an existing
-  // sortie to a better border, never use it to create an extra sortie.
-  for(const option of choices){
-    const best=bestByOrigin.get(option.key);
-    if(best&&best.row.value>option.row.value+(option.row.stage===1?.40:.10)){
-      option.row=best.row;option.single=best.single;
-    }
-  }
-  choices.sort((a,b)=>a.draw-b.draw);
-  // Limit dry spells only when a legal force is available. Existing
-  // origin cooldowns, deployment caps and the early truce still apply.
-  if(quiet>=4&&muster&&!choices.some(x=>x.single))choices.push(muster);
-  if(!choices.length)return [];
-  // One conditional roll for the month, not a second independent monthly raid.
+  const muster=war.muster;
+  if(!muster&&!fired&&quiet<(stage?3:4))return [];
   let out=[];
-  if(chance&&((war.singles||0)>=2||Math.random()<chance)){
-    // A sortie was already triggered. Look for a compatible pair across
-    // the border, even if the first candidate has no available partner.
-    const primary=[...new Set([...choices.map(c=>c.row),...leaders.sort((a,b)=>b.value-a.value)])];
-    const others=[];
-    for(const r of all){
-      // A diversion need not win a siege on its own. Still require at
-      // least the normal third-month strength and keep local reserves.
-      const flank={...r,quiet:Math.max(3,r.quiet)};
-      const plan=warPlan(flank,none,KT_MAXG,true);
-      if(plan){flank.value=warObjective(flank,plan);others.push(flank);}
-    }
-    for(const row of primary){
-      const options=others.filter(r=>r.from!==row.from&&r.to!==row.to);
-      options.sort((a,b)=>Number(warFriendly(b.house,row.house))-Number(warFriendly(a.house,row.house))||
-        Number(!!a.via)-Number(!!b.via)||b.value-a.value);
-      for(const other of options){
-        // Change allocation order if one front needs a shared relief
-        // column more. warPair reserves all origins afresh on each try.
-        const fronts=warPair(row,other)||warPair(other,row)?.reverse();
-        if(fronts){out=fronts;break;}
+  if(stage){
+    const roll=Math.random();
+    const triple=[0,.18,.42,.65][stage];
+    const fronts=muster||roll<triple||(stage>=2&&(war.noTriple||0)>=2)?3:
+      roll<warChance(n)||(war.singles||0)>=2?2:1;
+    if(fronts>1){
+      const attack=warOperation(ranked,none,fronts);
+      if(fronts===3&&stage>=2){
+        const aim=stage===3?6000:4200;
+        if(attack.length<3||attack.reduce((n,p)=>n+warStrength(p),0)<aim){
+          const order=muster||warRendezvous(all,stage,day);
+          if(order&&day<order.until){war.muster=order;return [];}
+        }
       }
-      if(out.length)break;
+      if(attack.length>1)out=attack;
     }
   }
-  if(!out.length){
-    const regular=choices.find(x=>x.single);
-    if(regular)out=[regular.single];
-  }
+  delete war.muster;
+  if(!out.length&&single.length)out=[single[0]];
   for(const r of out)en[r.from].cd=day+120;
   return out;
 }
-// While the player marches, only one other attack can open. Do not borrow the
-// enemy province under attack, its relief contingents, or the player's expedition.
+// The player's expedition is already one front. At most two independent
+// raids can open elsewhere. Neither may use the besieged army or its relief.
 function warAwayOrder(b){
   const {own,war,day}=SAVE.kt,n=Object.keys(own).length,month=Math.floor(day/30);
   if(day<KT_FIRST_RAID||!warChance(n)||war.pending.length||war.awayMonth===month)return null;
   const blocked=new Set([b.target,...b.backs.map(c=>c.from)]);
-  const rows=warCandidates(day,blocked,b);
   const targetHouse=warHouse(b.target);
-  for(const r of rows){
-    r.plan=warPlan(r,blocked,KT_MAXG,true);
-    r.value=r.plan?warObjective(r,r.plan):-1;
-  }
-  rows.sort((a,c)=>Number(warKin(c.house,targetHouse))-Number(warKin(a.house,targetHouse))||c.value-a.value||a.guard-c.guard||Number(c.to===b.from)-Number(a.to===b.from)||c.stock-a.stock);
-  for(const row of rows){
-    const plan=row.plan;
-    if(!plan)continue;
-    war.awayMonth=month;
-    if(Math.random()>=warChance(n))return null;
-    if(warKin(row.house,targetHouse))plan.assists=targetHouse;
+  const rows=warRank(warCandidates(day,blocked,b),blocked);
+  if(!rows.length)return null;
+  rows.sort((a,c)=>Number(warKin(c.house,targetHouse))-Number(warKin(a.house,targetHouse))||c.value-a.value);
+  war.awayMonth=month;
+  const roll=Math.random();
+  if(roll>=warChance(n))return null;
+  const q=warOperation(rows,blocked,roll<[0,.18,.42,.65][warStage(n)]?2:1,true);
+  for(const plan of q){
+    if(warKin(warHouse(plan.from),targetHouse))plan.assists=targetHouse;
     plan.away=true;
-    return plan;
   }
-  return null;
+  if(q.length>1)b.awaySecond=q[1];
+  return q[0]||null;
 }
 function warQueueAway(b,res){
-  const r=b.awayOrder,kt=SAVE.kt;
-  if(!r||b.def||kt.war.pending.length||!kt.en[r.from]||!kt.own[r.to])return;
-  kt.en[r.from].cd=kt.day+120;
-  kt.war.pending.push(r);kt.war.lastRaidDay=kt.day;
-  res.away=r;
+  const kt=SAVE.kt;
+  if(!b.awayOrder||b.def||kt.war.pending.length)return;
+  const raids=[b.awayOrder,b.awaySecond].filter(r=>r&&kt.en[r.from]&&kt.own[r.to]);
+  for(const r of raids){kt.en[r.from].cd=kt.day+120;kt.war.pending.push(r);}
+  if(raids.length){delete kt.war.muster;kt.war.lastRaidDay=kt.day;res.away=raids[0];res.awaySecond=raids[1];}
 }
 
 function warMonth(day){
   const war=SAVE.kt.war;
   if(war.pending.length)return war.pending[0];
-  warSupply();
+  warSupply(day);
   war.pending=warRaids(day);
   if(war.pending.length){
     war.lastRaidDay=day;
+    war.noTriple=war.pending.length===3||warStage()<2?0:Math.min(2,(war.noTriple||0)+1);
     war.singles=war.pending.length>1||!warStage()?0:Math.min(2,(war.singles||0)+1);
   }
   const locked=new Set();
@@ -10428,17 +10493,18 @@ function warPreview(list){
 }
 function warOptions(E){
   const q=SAVE.kt.war?.pending;
-  if(!q||q.length<2)return E.dual?'<p><b>'+(E.lostFront?
-    TT(`二正面戦・守備兵のいない${pn(E.lostFront)}が陥落しました`,`Two fronts · unguarded ${pn(E.lostFront)} fell`):
-    TT('二正面戦・残る戦線','Two fronts · remaining battle'))+'</b></p>':'';
-  const [a,b]=q.map(e=>warHouse(e.from));
-  const joint=warKin(a,b)?TT(`平家連携　${warName(a)}・${warName(b)}`,`Taira alliance · ${warName(a)} / ${warName(b)}`):'';
-  if(joint)return `<p><b>${joint}</b></p>`+warFrontButtons(q,E);
-  return warFrontButtons(q,E);
-}
-function warFrontButtons(q,E){
-  return `<p>${TT('二方面から敵襲。先に守る国を選んでください。各方面は後詰め込みで最大2,000人です。','Two fronts. Choose which province to defend first.')}</p>
-    <div class="ktbtns">${q.map((e,i)=>`<button class="cb${e===E?' hot':''}" data-front="${i}">${pn(e.from)}${e.via?" → "+pn(e.via):""} → ${pn(e.to)}<small>${TT('本隊 ','Main ')}${ktSum(e.g)}${TT('人','')}${e.backs?.length?TT('・後詰め ',' + relief ')+(warStrength(e)-ktSum(e.g))+TT('人',''):''}</small></button>`).join('')}</div>`;
+  if(!q?.length||!E.dual&&q.length<2)return '';
+  const three=E.fronts===3||q.length===3;
+  const label=three?TT('三正面戦','Three fronts'):TT('二正面戦','Two fronts');
+  const lost=E.lostFront?TT(`守備兵のいない${pn(E.lostFront)}が陥落しました`,`Unguarded ${pn(E.lostFront)} fell`):'';
+  if(q.length===1)return `<p><b>${label}・${lost||TT('残る戦線','Remaining battle')}</b></p>`;
+  const houses=[...new Set(q.map(e=>warHouse(e.from)).filter(h=>KT_HEIKE.has(h)))];
+  const joint=houses.length>1?`<p><b>${TT('平家連携　','Taira alliance · ')}${houses.map(warName).join('・')}</b></p>`:'';
+  const total=q.reduce((v,e)=>v+warStrength(e),0).toLocaleString('en-US');
+  const count=q.length===3?'三':'二';
+  return `<p><b>${label}　${TT(`${count}方面から敵襲・計${total}人`,`${q.length} incoming armies · ${total} troops`)}</b>
+    ${lost}<br>${TT('先に守る国を選んでください。各方面の敵軍は援軍込みで最大2,000人です。','Choose where to defend first. Up to 2,000 enemies per front including relief.')}</p>${joint}
+    <div class="ktbtns">${q.map((e,i)=>`<button class="cb${e===E?' hot':''}" data-front="${i}" style="flex-basis:100%">${pn(e.from)}${e.via?" → "+pn(e.via):""} → ${pn(e.to)}<small>${TT('本隊 ','Main ')}${ktSum(e.g)}${TT('人','')}${e.backs?.length?TT('・後詰め ',' + relief ')+(warStrength(e)-ktSum(e.g))+TT('人',''):''}</small></button>`).join('')}</div>`;
 }
 function warBadge(){
   const button=$('#ktWar');if(!button)return;
@@ -10492,7 +10558,7 @@ function warPanel(){
     `${warHistory(w)}
     <p><small>${TT('源平合戦期の人物を、ゆかりの土地や官職、伝承から配役しています。所属・領地はゲーム独自の設定です。蝦夷地と任那は各国が独立しています。','Leaders are from the Genpei era. Allegiances and territories are fictional. Provinces of Ezo and Mimana remain independent.')}</small></p>
     <p>${TT('勢力と領地','Houses and territory')}</p>
-    <p><small>${TT('〈平家〉の各軍は互いに攻めず、隣国から援軍を送ったり、二方面から連携して攻めたりします。領地と兵は各軍が別々に持ちます。','Taira allies do not attack each other. They may send relief from a neighboring province or coordinate two fronts. Each holds its own land and troops.')}</small></p>
+    <p><small>${TT('〈平家〉の各軍は互いに攻めず、隣国から援軍を送ったり、最大三方面から連携して攻めたりします。領地と兵は各軍が別々に持ちます。','Taira allies do not attack each other. They may send relief from a neighboring province or coordinate up to three fronts. Each holds its own land and troops.')}</small></p>
     ${[...rows].sort((a,b)=>b[1].n-a[1].n).map(([id,r])=>`<p style="border-left:6px solid ${warColor(id)};padding-left:8px"><b>${warName(id)}${warHeikeTag(id)}</b>　${r.ps.length}${TT('か国',' provinces')} · ${r.n}${TT('人',' troops')}<br><small>${r.ps.map(p=>pn(p)).join(' · ')}</small></p>`).join('')}`;
   const box=$('#ktNews');box.hidden=true;clearTimeout(box.hideTimer);
   if(w.reports.some(r=>r.unread)){
@@ -10550,7 +10616,7 @@ function warArrive(b){
 function ktAdvance(days,onMap){const kt=SAVE.kt,d0=kt.day,d1=d0+days,ev=[];kt.day=d1;for(const p in kt.own){const o=kt.own[p];o.rice=(o.rice||0)+ktIncome(p)*days;}kt.rice=ktRiceAll();
   kt.move=kt.move.filter(m=>{if(m.at>d1)return true;const o=kt.own[m.to]||kt.own[m.from];if(o){ktAdd(o.g,m.g);if(m.rice)o.rice=(o.rice||0)+m.rice;}if(kt.own[m.to])ev.push({arr:m});return false;});
   for(let mo=Math.floor(d0/30)+1;mo<=Math.floor(d1/30);mo++){
-    for(const p in kt.en){const b=ktBase(p),g=kt.en[p].g,cap=Math.max(ktSum(b),Math.min(2000,ktSum(b)*1.3));if(ktSum(g)<cap)for(const k in b)g[k]=Math.round((g[k]||0)+b[k]*.05);}
+    warRecruit(mo*30);
     if(onMap&&!ev.some(e=>e.inv)){const iv=warMonth(mo*30);if(iv)ev.push({inv:iv});}}
   return ev;}
 // 赤備 are raised only in 甲斐 and the provinces next to it
@@ -10860,7 +10926,7 @@ function ktPanel0(){const P=$('#ktP'),kt=SAVE.kt,p=KTV.sel;if(!P)return;
   const A=KTV.atk,froms=adj.filter(q=>kt.own[q]),fo=kt.own[A.from];
   P.innerHTML=head+`<p>${TT('どこから攻める？','Attack from')}</p><div class="ktchips">${froms.map(q=>`<button class="chip${q===A.from?' on':''}" data-f="${q}">${pn(q)} ${ktSum(kt.own[q].g)}</button>`).join('')}</div>
     <p>${TT(`連れて行く兵（${pn(A.from)}のみ）`,`Army (from ${pn(A.from)})`)}</p>`+ktPicker(fo.g,A.val&&A.valFrom===A.from?A.val:fo.g)+
-    `<p><small>${TT(`片軍2,000人まで同時出撃。出陣元に残した兵は敵襲時に自陣内で使えます。他国の援軍は要請後、到着してから加わります。${Object.keys(kt.own).length>=5&&kt.day>=KT_FIRST_RAID?'出陣中に手薄な国が狙われることがあります。':''}`,'Up to 2,000 per side. Troops left at home can defend their own camp if breached. Reinforcements only join after you request them and they arrive.')}</small></p>
+    `<p><small>${TT(`本隊は同時に2,000人まで。到着した援軍は別枠です。出陣元に残した兵は敵襲時に自陣内で使えます。他国の援軍は要請後、到着してから加わります。${Object.keys(kt.own).length>=5&&kt.day>=KT_FIRST_RAID?'出陣中に手薄な国が狙われることがあります。':''}`,'Up to 2,000 main troops plus arrived reinforcements. Troops left at home can defend their own camp if breached. Reinforcements only join after you request them and they arrive.')}</small></p>
     <p>${TT('敵の初期守備兵','Initial enemy garrison')} ${n}${TT('人','')}</p>${warPreview(warSupport(p))}
     <div class="ktbtns"><button class="cb hot" id="ktGo">${TT('出陣','March')}</button><button class="cb" id="ktNo">${TT('やめる','Cancel')}</button></div>`;
   A.val=KTV.val;A.valFrom=A.from;
@@ -11205,9 +11271,44 @@ function ktFieldMap(p,cv){
 /* ---------- in battle ---------- */
 // a squad you place comes from the main army first, then from the reinforcements in the order they came; a squad
 // from a reinforcement is shown with its army's name (〇〇国軍) over it, like the armies of 天下布武
-function ktTakeSquad(kind,n){const M=S.ktMain||{},m=Math.min(n,M[kind]||0);if(M[kind])M[kind]-=m;let rest=n-m,name='';
-  for(const c of S.ktCalls||[]){if(rest<=0)break;const t=Math.min(rest,c.g[kind]||0);if(!t)continue;c.g[kind]-=t;rest-=t;if(!name)name=c.name;}
-  if(name)for(const e of S.ents)if(e.sq===SQID-1&&e.side===0){e.army=name;e.vet=1;}}
+function ktMainRoom(){
+  let n=0;
+  for(const e of S.ents){
+    if(e.side||e.hp<=0||e.boarded||e.k.build)continue;
+    if(e.k.ship){for(const u of e.cargo||[])if(u.hp>0&&!u.army)n++;}
+    else if(!e.army)n++;
+  }
+  return Math.max(0,KT_MAXG-n);
+}
+function ktReliefLeft(kind){
+  let n=0;
+  for(const c of S.ktCalls||[])n+=c.g[kind]||0;
+  return n;
+}
+// Split mixed reserves before spawning. Relief keeps its own origin and
+// deployment price even if the same unit type remains in the main reserve.
+function ktDraft(kind,local,room=ktMainRoom()){
+  const size=K[kind].size;
+  if(local)return {n:Math.min(size,room,S.kt.watch.pool[kind]||0),cost:0};
+  const n=Math.min(size,room,S.ktMain[kind]||0),cost=ktDeployCost(kind,n,true);
+  if(!n||cost>S.mp[0]){
+    const aid=ktReliefLeft(kind);
+    if(aid)return {n:Math.min(size,aid),cost:0,relief:true};
+  }
+  return {n,cost};
+}
+function ktTakeSquad(kind,n,relief){
+  if(!relief){S.ktMain[kind]-=n;return;}
+  let i=S.ents.length-n;
+  for(const c of S.ktCalls){
+    if(!n)break;
+    const take=Math.min(n,c.g[kind]||0);if(!take)continue;
+    c.g[kind]-=take;n-=take;
+    for(let j=0;j<take;j++){
+      const e=S.ents[i++];e.army=c.name;e.vet=1;
+    }
+  }
+}
 // Only the office varies by province. A player's house and name remain personal.
 function ktOffice(p){const r=ktRegion(p);
   if(r==='任那')return pdn(p)+'の王';
@@ -11577,7 +11678,7 @@ function ktCallBack(){const K_=S.kt,O=ktBackOpts(),w=ktWatchOption();if(!w&&!O.l
   SFX.click();openOv('pause',`<div class="card"><h2>${w?TT('自陣の守り','Camp defense'):TT('後詰めを呼ぶ','Call reinforcements')}</h2>
     ${w?`<p>${TT(`留守兵は残り${ktSum(w.pool)}人。兵種を選び、自陣の後方に配置できます。MPは不要です。自陣の外には出られません。`,`${ktSum(w.pool)} home guards available. Place them at the rear for no MP. They cannot leave camp.`)}</p>
       <button class="cb hot wide" id="ktWatchToggle">${w.place?TT('本隊の配置に戻る','Deploy expedition'):TT('留守兵を配置する','Deploy home guards')}</button>`:''}
-    <p>${ktReliefNote(K_)}</p>
+    <p>${ktReliefNote(K_)}<br><small>${TT('到着した援軍は本隊2,000人の枠外です。','Arrived relief is extra to the 2,000 main troops.')}</small></p>
     ${K_.def?`<p>${TT('各国から一度ずつ、到着後に参戦します。隣接国は全員まで、遠方は半数・最大300人まで選べます。','Call once per province. Troops join on arrival. Choose up to all neighboring troops, or half from farther away (up to 300).')}</p>`:O.length?`<p>${TT('派遣元と人数を選び、要請を確定してください。各国の半数・最大300人まで、到着後に参戦します。','Choose the province and confirm the number. Up to half, capped at 300. Troops join on arrival.')}</p>`:''}
     <div class="ktbk">${O.map((o,i)=>`<button class="cb" data-i="${i}"><b>${TT(o.from+'国軍',pn(o.from)+' Army')}</b> ${K_.def?(o.near?TT('隣接・最大','Adjacent · up to '):TT('遠方・最大','Distant · up to ')):TT('最大','Up to ')}${ktSum(o.g)}${TT('人','')}<small>${TT('約','about ')}${o.sec}${TT('秒で着く','s')}・${ktGroupTxt(o.g)}</small></button>`).join('')}</div>
     <button class="cb" id="kbNo">${TT('やめる','Cancel')}</button></div>`);
@@ -11637,7 +11738,7 @@ function* ktEstimateRounds(){
       fld:u.fld,watch,src:source,damage:0,delay:Math.max(0,u.cdT||0),
       guard:u.guard,run:u.run||0,seq:sequence++,r:u.r||k.r};
     if(k.build){works.push(a);if(u.kind==='hq')hq[side]=a;}
-    else{on[side]+=n;if(u.kind==='aka')aka[side]+=n;}
+    else{a.aid=!side&&!!u.army;if(!a.aid)on[side]+=n;if(u.kind==='aka')aka[side]+=n;}
     army.push(a);return a;
   }
   for(const u of S.ents){
@@ -11654,12 +11755,12 @@ function* ktEstimateRounds(){
     }
     if(!KT_KINDS.includes(u.kind))return null;
     // Merge only nearby fighters with matching equipment, orders and origin.
-    const key=[u.side,u.kind,u.x>>5,u.y>>5,u.st,!!u.localGuard,!!u.guard,
+    const key=[u.side,u.kind,u.x>>5,u.y>>5,u.st,!!u.localGuard,!!u.guard,!!u.army,
       u.st==='move'?u.ax>>5:0,u.st==='move'?u.ay>>5:0].join('/');
     let a=batches.get(key);
     if(!a||a.n>=24){a=add(u,[u.hp],!!u.localGuard,null);batches.set(key,a);}
     else{
-      a.lives.push(u.hp);a.n++;on[u.side]++;if(u.kind==='aka')aka[u.side]++;
+      a.lives.push(u.hp);a.n++;if(!a.aid)on[u.side]++;if(u.kind==='aka')aka[u.side]++;
       a.x+=(u.x-a.x)/a.n;a.y+=(u.y-a.y)/a.n;
       a.ax+=(u.ax-a.ax)/a.n;a.ay+=(u.ay-a.ay)/a.n;
     }
@@ -11685,15 +11786,18 @@ function* ktEstimateRounds(){
   function deploy(side,P,watch=false){
     const camp=h[side],sign=side?1:-1,initial=time===0&&prep>0;
     let room=KT_MAXG-on[side],sent=0;
-    if(room<=0||!ktSum(P))return;
+    if((room<=0&&(side||watch))||!ktSum(P))return;
     const worksHere=posts.filter(o=>o.side===side&&o.n&&ktWatchInside(side,o.y));
     for(const kind of KT_KINDS){
       const k=K[kind];let tries=0;
-      while(P[kind]>0&&room>0&&tries++<160){
-        const n=Math.min(20,room,P[kind],kind==='aka'?KT_AKAMAX-aka[side]:Infinity);
-        if(n<=0)break;
-        const need=side||watch||initial?0:Math.ceil(k.cost*.5*Math.min(n,main[kind]||0)/k.size);
-        if(need>mp)break;
+      while(P[kind]>0&&tries++<160){
+        const avail=Math.min(20,P[kind],kind==='aka'?KT_AKAMAX-aka[side]:Infinity);
+        const regular=!side&&!watch?(main[kind]||0):P[kind];
+        let n=Math.min(avail,room,regular);
+        let need=side||watch||initial?0:Math.ceil(k.cost*.5*n/k.size);
+        const aid=(!n||need>mp)&&P[kind]>regular;
+        if(aid){n=Math.min(avail,P[kind]-regular);need=0;}
+        if(n<=0||need>mp)break;
         let x,y,ok=false;
         const s=slots[side]++;
         for(let j=0;j<22;j++){
@@ -11716,11 +11820,11 @@ function* ktEstimateRounds(){
         if(!ok)break;
         const m=side?S.troopEm:1,ainu=side&&S.eStyle==='ainu',gaya=side&&S.eStyle==='gaya';
         const hp=k.hp*m*(ainu?.85:gaya?k.horse?1.4:1.05:1);
-        const a=add({side,kind,k,m,x,y,sm:ainu?1.12:gaya?.92:1,dm:ainu&&k.ranged?1.35:1},Array(n).fill(hp),watch,null);
+        const a=add({side,kind,k,m,x,y,army:aid,sm:ainu?1.12:gaya?.92:1,dm:ainu&&k.ranged?1.35:1},Array(n).fill(hp),watch,null);
         a.guard=side===off&&(side&&S.assault?Math.floor((s+1)*S.guardRate)>Math.floor(s*S.guardRate):s%5===4);
         if(side&&side===off&&!watch&&!a.guard&&time+S.battleT>=S.commander.delay)a.st='adv';
-        room-=n;P[kind]-=n;mp-=need;
-        if(!side&&!watch)main[kind]=Math.max(0,(main[kind]||0)-n);
+        if(!aid)room-=n;P[kind]-=n;mp-=need;
+        if(!side&&!watch&&!aid)main[kind]=Math.max(0,(main[kind]||0)-n);
         sent+=n;if(!initial&&sent>=40)return;
       }
     }
@@ -11734,7 +11838,7 @@ function* ktEstimateRounds(){
       if(d<a.lives[a.n-1]){a.lives[a.n-1]-=d;break;}
       d-=a.lives.pop();a.n--;
       if(a.k.build)break;
-      const s=a.side,kd=a.kind;on[s]--;if(a.k.gen)break;
+      const s=a.side,kd=a.kind;if(!a.aid)on[s]--;if(a.k.gen)break;
       dead[s]++;if(kd==='aka')aka[s]--;
       if(a.watch)guardDead[kd]=(guardDead[kd]||0)+1;
       else left[s][kd]--;
@@ -11864,7 +11968,13 @@ function* ktEstimateRounds(){
   const tracks=new WeakMap();let last=(b.activeAt||0)-S.battleT;
   function result(win,fallen){
     const own=works.filter(a=>!a.side&&a.kind!=='hq'&&!a.k.pit);
-    return {win,left,works,arrived,dead,guardDead,time,stats:{hq:fallen,works:own.length,
+    const deployed={},local={};
+    if(!win)for(const a of army){
+      if(a.side||!a.n||!KT_KINDS.includes(a.kind))continue;
+      const g=a.watch?local:deployed;
+      g[a.kind]=(g[a.kind]||0)+a.n;
+    }
+    return {win,left,works,arrived,dead,guardDead,deployed,local,time,stats:{hq:fallen,works:own.length,
       kept:own.filter(a=>a.n).length,hp:Math.ceil(100*(hq[0].lives[0]||0)/h[0].maxhp)}};
   }
   for(const u of army)if(!u.k.build&&ktWatchInside(1-u.side,u.y))breached[1-u.side]=true;
@@ -11953,13 +12063,14 @@ function ktSimDeploy(j){
   const w=S.kt.watch,h=S.hq[0];
   const watch=!!(w&&!w.side&&ktSum(w.pool)&&(j.local=!j.local||!ktSum(S.pool)));
   const pool=watch?w.pool:S.pool;
-  if(!ktSum(pool)||count(0)>=KT_MAXG)return false;
+  if(!ktSum(pool))return false;
+  const room=ktMainRoom();
   const types=KT_KINDS.filter(k=>pool[k]>0);
   const rear=S.phase==='battle'&&campFoe(true);
   const works=j.posts;
   for(let i=0;i<types.length;i++){
     const kind=types[j.kind++%types.length],k=K[kind];
-    if(!watch&&ktDeployCost(kind,Math.min(k.size,pool[kind]),S.ktMain[kind]>0)>S.mp[0])continue;
+    const draft=ktDraft(kind,watch,room);if(!draft.n||draft.cost>S.mp[0])continue;
     for(let t=0;t<12;t++){
       let x,y;
       if(!rear&&works.length&&t<3&&!k.horse){
@@ -12160,7 +12271,7 @@ function showKtFinish(){
 }
 
 function ktEnd(win,retreat,auto=null){
-  const kt=SAVE.kt,K_=S.kt,quick=auto?.instant,surv=quick?quick.left[0]:ktRemaining(0),esurv=quick?quick.left[1]:ktRemaining(1);
+  const kt=SAVE.kt,K_=S.kt,quick=auto?.instant,surv=quick?{...quick.left[0]}:ktRemaining(0),esurv=quick?{...quick.left[1]}:ktRemaining(1);
   let watchLost=ktWatchSettle(K_,kt);
   if(quick){
     const home=K_.def?kt.en[K_.eFrom]:kt.own[K_.from];
@@ -12174,6 +12285,19 @@ function ktEnd(win,retreat,auto=null){
   if(K_.eBackIn&&kt.en[K_.eBack.from])ktAdd(kt.en[K_.eBack.from].g,K_.eBack.g,-1);
   const res={win,watchLost:K_.def?0:watchLost,def:!!K_.def,target:K_.target,from:K_.from,eFrom:K_.eFrom,sent,back:ktSum(surv),lost:Math.max(0,sent-ktSum(surv)),kills:S.kills,retreat:!!retreat};
   res.initial=ktSum(K_.army);res.reinforced=sent-res.initial;res.enemyAid=warArrivals(K_);
+  // A rout transfers living troops on the field, including deployed relief
+  // and passengers. Guards were never charged to the expedition's roster.
+  // Take them from the home garrison after its casualties have been settled.
+  if(!win&&!retreat&&!K_.withdraw){
+    const field=quick?quick.deployed:ktAlive(0);
+    const guards=K_.def?{}:quick?quick.local:ktAlive(0,true);
+    ktAdd(surv,field,-1);
+    if(home)ktAdd(home.g,guards,-1);
+    ktAdd(esurv,field);ktAdd(esurv,guards);
+    res.surrendered=ktSum(field)+ktSum(guards);
+    res.localSurrendered=ktSum(guards);
+    res.back=ktSum(surv);
+  }
   if(auto)res.auto={lost:S.losses-auto.losses,kills:S.kills-auto.kills};
   if(quick)res.instant=quick.stats;
   if(K_.withdraw){res.withdraw=true;res.returned=ktSum(K_.def?esurv:surv);}
@@ -12197,26 +12321,30 @@ function ktEnd(win,retreat,auto=null){
   if(win&&(!K_.def||res.counter))res.captured=ktCaptureWalls(res.counter?K_.eFrom:K_.target);
   res.days=0;res.rice=0;res.date=ktDate();// a battle does not use up the turn
   res.all=ktProvs().every(p=>kt.own[p]);
-  kt.log=[...(kt.log||[]).slice(-19),{t:Date.now(),target:K_.target,win:win?1:0,def:K_.def?1:0}];save();return res;}
+  kt.log=[...(kt.log||[]).slice(-19),{t:Date.now(),target:K_.target,win:win?1:0,def:K_.def?1:0,surrendered:res.surrendered||0}];save();return res;}
 function showKtEnd(r){
   const msg=r.withdraw?(r.def?TT(`敵軍が撤退し、${pn(r.target)}を守り抜きました。敵の生存者${r.returned}人は出陣元に帰還しました。`,`Enemy withdrew from ${pn(r.target)}. ${r.returned} survivors went home.`):TT(`${pn(r.target)}への攻撃を打ち切り、生存者${r.returned}人は出陣元に帰還しました。`,`Attack on ${pn(r.target)} ended. ${r.returned} survivors went home.`))
     :r.counter?TT(`敵陣を落とし、${pn(r.eFrom)}を逆に攻め取った！ 攻め込んだ兵 ${r.fwd}人がこの国を守り、${pn(r.target)}には${r.back-r.fwd}人が残る。`,`You broke the enemy camp and took ${pn(r.eFrom)} in turn! ${r.fwd} troops hold it; ${r.back-r.fwd} stay in ${pn(r.target)}.`)
+    :r.surrendered?(r.def
+      ?TT(`${pn(r.target)}を奪われました。${r.back&&r.fled?`未配置の${r.back}人は${pn(r.fled)}へ退きました。`:''}`,`${pn(r.target)} fell.${r.back&&r.fled?` ${r.back} reserves fell back to ${pn(r.fled)}.`:''}`)
+      :TT(`${pn(r.target)}の攻略に失敗しました。${r.back?`未配置の${r.back}人は${pn(r.from)}へ戻りました。`:''}`,`${pn(r.target)} held out.${r.back?` ${r.back} reserves returned to ${pn(r.from)}.`:''}`))
     :r.def?(r.win?TT(`${pn(r.target)}を守り抜いた！ 味方の生き残り ${r.back}人。`,`${pn(r.target)} held! ${r.back} of your troops survived.`)
       :TT(`${pn(r.target)}を奪われた。${r.fled&&r.back?`生き残り${r.back}人が${pn(r.fled)}へ退いた。`:''}`,`${pn(r.target)} was lost.${r.fled&&r.back?` ${r.back} survivors fell back to ${pn(r.fled)}.`:''}`))
     :r.win?TT(`${pn(r.target)}を攻め取った！ 生き残った兵 ${r.back}人がこの国を守る。`,`${pn(r.target)} is yours! ${r.back} survivors hold it.`):TT(`${pn(r.target)}は落とせなかった。生き残った兵 ${r.back}人が${pn(r.from)}へ戻った。`,`${pn(r.target)} held out. ${r.back} survivors returned to ${pn(r.from)}.`);
   openOv('end',`<div class="card">
     <h2 style="color:${r.win?'var(--kin)':'var(--shu)'}">${r.win?TT('勝利','Victory'):r.retreat?TT('退却','Retreat'):TT('敗北','Defeat')}</h2>
     <p>${msg}</p>
-    ${r.away?`<p style="color:var(--kin)">${TT(`出陣中に${pn(r.away.from)}から${pn(r.away.to)}へ敵襲。敵本隊は${ktSum(r.away.g)}人です。地図に戻ると防衛に移ります。`,`While you were away, ${ktSum(r.away.g)} troops from ${pn(r.away.from)} marched on ${pn(r.away.to)}. Return to the map to defend.`)}</p>`:''}
+    ${[r.away,r.awaySecond].filter(Boolean).map(e=>`<p style="color:var(--kin)">${TT(`出陣中に${pn(e.from)}から${pn(e.to)}へ敵襲。敵本隊は${ktSum(e.g)}人です。`,`While you were away, ${ktSum(e.g)} troops from ${pn(e.from)} marched on ${pn(e.to)}.`)}</p>`).join('')}
     ${r.withdraw?`<p>${TT('進軍・交戦のない状態が180秒続いたため、防衛側の勝利です。','No advance or combat for 180 seconds. Defenders win.')}</p>`:''}
     <p>${r.def?TT(`初期守備兵 ${r.initial}人`,`Initial garrison ${r.initial}`):TT(`${pn(r.from)}から出陣 ${r.initial}人`,`From ${pn(r.from)} · ${r.initial}`)}${TT(`・到着した味方援軍 ${r.reinforced}人`,` · Allied reinforcements arrived ${r.reinforced}`)}</p>
     ${warArrivalLine(r.enemyAid)}
+    ${r.surrendered?`<p><b>${TT(`戦場に残った味方${r.surrendered}人が敵に帰順しました。`,`${r.surrendered} deployed survivors joined the enemy.`)}</b>${r.localSurrendered?TT(`（うち留守兵${r.localSurrendered}人）`,` (including ${r.localSurrendered} home guards)`):''}</p>`:''}
     ${r.instant?`<p style="color:var(--kin)">${TT('即時決着（部隊単位の概算）','Instant result · squad estimate')} · ${r.withdraw?TT('攻撃側撤退','Attacker withdrew'):r.instant.hq?TT('本陣陥落','HQ fell'):r.win?TT('敵の戦闘兵力が尽きました','Enemy forces depleted'):TT('味方の戦闘兵力が尽きました','Your forces depleted')}</p>
     <p>${TT('味方の防備','Your defenses')}　${TT('残存','Standing')} ${r.instant.kept} / ${r.instant.works}　${TT('本陣','HQ')} ${r.instant.hp}%</p>`:''}
     ${r.auto?`<p>${TT(`自動戦闘中は味方の損失 ${r.auto.lost}人、敵の撃破 ${r.auto.kills}人です。下の数字は合戦全体の合計です。`,`Auto battle added ${r.auto.lost} losses and ${r.auto.kills} kills. Battle totals are shown below.`)}</p>`:''}
     ${r.watchLost?`<p>${TT(`出陣した兵とは別に、${pn(r.from)}の留守兵を${r.watchLost}人失いました。`,`Home guard losses at ${pn(r.from)}: ${r.watchLost} (separate from the expedition).`)}</p>`:''}
     ${r.joined||r.captured?`<p style="color:var(--kin)">${TT(`帰順した兵 ${r.joined||0}人・引き継いだ防備 ${r.captured||0}か所`,`Joined you: ${r.joined||0} troops · Fortifications taken: ${r.captured||0}`)}</p>`:''}${saveNotice()}
-    <div class="stats"><div><small>${r.def?TT('守った兵','Defenders'):TT('出陣','Marched')}</small>${r.sent}</div><div><small>${TT('失った兵','Lost')}</small>${r.lost}</div><div><small>${TT('撃破','Kills')}</small>${r.kills}</div><div><small>${TT('日付','Date')}</small>${r.date}</div></div>
+    <div class="stats"><div><small>${r.def?TT('守った兵','Defenders'):TT('出陣','Marched')}</small>${r.sent}</div><div><small>${r.surrendered?TT('戦死','Fallen'):TT('失った兵','Lost')}</small>${r.lost}</div><div><small>${TT('撃破','Kills')}</small>${r.kills}</div><div><small>${TT('日付','Date')}</small>${r.date}</div></div>
     ${r.days?`<p>${TT(`戦いの間に${r.days}日たち、米 +${r.rice}`,`${r.days} days passed in the fighting. Rice +${r.rice}`)}</p>`:''}
     ${r.all?`<p style="color:var(--kin);font-weight:800">${TT('すべての国を攻め取った！ 天下統一！','Every province is yours — the realm is united!')}</p>`:''}
     <button class="big" id="goBtn">${TT('地図へ','To the map')}</button>
@@ -12227,8 +12355,8 @@ function showKtEnd(r){
 // the first time: start from Izu alone, or from the provinces already taken in 天下布武 (天下布武 itself is not changed)
 function showKtStart(){const w=ktNatCount(),rd=ktNatRound();
   openOv('kt',`<div class="card"><h2>${TT('全国平定','Unification')}</h2>
-    <p>${TT('自分の国で田を開いて米を集め、米で兵を雇い、となりの国へ攻め込む遊び方です。米は国ごとに蓄えられ、ほかの国へは兵と同じように送ります（兵を雇うときに足りない分は、同じ地方の国から均等に集めます。ほかの地方の米を使うときは確認します）。同時出撃は片軍2,000人まで。残りは予備兵として、空きが出たら配置できます。敵国を取ると残兵と防備を引き継ぎます。開戦後は一時停止の「残りをおまかせ」で自動決着できます。反攻を受けた側は出陣元の留守兵を自陣の守りに使えます。留守兵は自陣内だけで戦い、後詰めとは別に配置できます。MPは柵・堀・櫓などの築城にだけ使います。「次の旬へ」で10日分の米が入ります。田は各国10枚まで。開田すると次の旬から収穫が増えます。敵が攻めてくるのは5月上旬からです。地図の右上の「次の旬へ」を押すまで、敵も味方も動きません。兵を送ると遠いほど日数がかかります。となりの敵国が攻めてくることもあります。','Open fields in your provinces for rice, hire troops with it, and invade the provinces next door. Deploy up to 2,000 per side. Place reserves as space opens. Conquered troops and surviving fortifications join you. Pause after combat starts to auto-resolve the rest. When the attacking camp is breached, troops left in the launch province can defend it. Home guards cannot leave camp. Reinforcements are separate. MP is only for building fences, moats and towers. Each turn brings ten days of rice. Open up to ten fields per province. Harvests increase from the next turn. Invasions can start in month five. Press Next turn to advance time. Troops take longer to reach places further away. Enemies next door may invade.')}</p>
-    <p>${TT('諸勢力も領地を奪い合い、味方に後詰めを送ります。自領5か国からは二正面戦や出陣中の敵襲もあります。別働隊は同じ勢力や平家の同盟国を1か国経由できます。条件がそろえば、5〜9か国で45％、10〜19か国で60％、20か国以上で75％の確率で第二戦線を開きます。単独の侵攻が2回続くと、次の侵攻では可能な限り二正面を狙います。','Rivals fight and send relief. From five provinces, a second army may cross one friendly province. When eligible, the chance of a second front or a raid during a march is 45% at 5–9 provinces, 60% at 10–19 and 75% at 20+. After two single invasions, rivals prioritize a two-front invasion when possible.')}</p>
+    <p>${TT('自分の国で田を開いて米を集め、米で兵を雇い、となりの国へ攻め込む遊び方です。米は国ごとに蓄えられ、ほかの国へは兵と同じように送ります（兵を雇うときに足りない分は、同じ地方の国から均等に集めます。ほかの地方の米を使うときは確認します）。本隊は同時に2,000人まで。要請して到着した援軍は別枠で配置できます。残りは予備兵として、空きが出たら配置できます。敵国を取ると残兵と防備を引き継ぎます。敗北すると戦場に出した生存兵は敵に帰順します。未配置の兵や退却・撤退時の生存兵は対象外です。開戦後は一時停止の「残りをおまかせ」で自動決着できます。反攻を受けた側は出陣元の留守兵を自陣の守りに使えます。留守兵は自陣内だけで戦い、後詰めとは別に配置できます。MPは柵・堀・櫓などの築城にだけ使います。「次の旬へ」で10日分の米が入ります。田は各国10枚まで。開田すると次の旬から収穫が増えます。敵が攻めてくるのは5月上旬からです。地図の右上の「次の旬へ」を押すまで、敵も味方も動きません。兵を送ると遠いほど日数がかかります。となりの敵国が攻めてくることもあります。','Open fields in your provinces for rice, hire troops with it, and invade the provinces next door. Deploy up to 2,000 main troops plus reinforcements you called once they arrive. Place reserves as space opens. Conquered troops and surviving fortifications join you. On defeat, deployed survivors join the enemy. Reserves and troops who retreat or withdraw are exempt. Pause after combat starts to auto-resolve the rest. When the attacking camp is breached, troops left in the launch province can defend it. Home guards cannot leave camp. Reinforcements are separate. MP is only for building fences, moats and towers. Each turn brings ten days of rice. Open up to ten fields per province. Harvests increase from the next turn. Invasions can start in month five. Press Next turn to advance time. Troops take longer to reach places further away. Enemies next door may invade.')}</p>
+    <p>${TT('諸勢力は領地を奪い合い、前線に兵を集めます。自領5か国からは出陣中の敵襲や最大三方面の同時侵攻があります。別働隊は同勢力や平家の同盟国を1か国経由できます。敵は守備兵と防備を見て、各方面に援軍込みで最大2,000人、合計最大6,000人を動員します。守る順番は選べます。','Rivals conquer territory and muster troops at the border. From five provinces, they can raid during a march or open up to three fronts at once via one friendly province. Depending on your defenses, they can send up to 2,000 per front including relief, 6,000 total. Choose the order of defense.')}</p>
     <p>${TT('天下布武の進み具合はそのまま残ります。','Your Conquest progress is not changed.')}</p>
     <button class="big" id="ksIzu">${TT('伊豆一国から始める','Start from Izu alone')}</button>
     ${w>0?`<button class="cb wide" id="ksNat">${TT(`天下布武${rd>1?rd+'周目':''}で取った${w}国から始める`,`Start with the ${w} provinces taken in Conquest${rd>1?' (round '+rd+')':''}`)}</button>`:''}
@@ -12402,7 +12530,7 @@ function applyLang(){
   document.querySelectorAll('.ub').forEach(b=>{const kd=b.id.slice(3),n=b.querySelector('.nm');if(n)n.textContent=kd==='cmd'?TT('指揮','Command'):nm(K[kd]);});
   try{if(S){updateButtons();hud();}else{$('#lv').textContent=TT('第1陣','Battle 1');$('#phase').textContent=TT('陣地構築','Deploy');$('#rate').textContent=TT('+8.0/秒','+8.0/s');$('#modeBtn').textContent=TT('全軍突撃','All attack');$('#startBtn').innerHTML='<i class="ico ico-saihai"></i><span>'+TT('開戦する','Start battle')+'</span>';}}catch(e){}
 }
-const APP_VER='v192';
+const APP_VER='v194';
 // brush-written labels on the home screen (Japanese only): images of the calligraphy, text kept for screen readers
 function BW(k,t){return`<span class="wimg w-${k}" role="img" aria-label="${t}"></span>`;}
 function WT(k,ja,en){return EN()?en:BW(k,ja);}
@@ -12686,7 +12814,7 @@ ${EN()?`      <li><b>Skirmish</b> is a small one-screen battle. <b>Conquest</b> 
       <li><b>Moats</b> can be dug in your camp (12 MP), or outside it next to your fences, walls, towers or 2+ soldiers for double cost (24 MP). Movement in a moat is 1/5 speed. Enemy <b>sappers</b> slowly fill moats in. <b>Pit traps</b> hold enemies for a while (7 fill one up)</li>
       <li><b>Upgrade</b>: fence → <b>stone wall</b> (60) → <b>tamon wall</b> (150); tower → <b>keep</b> (300) → <b>great keep</b> (600). Neighbouring stone walls join into a castle wall. Tamon walls are passive. Towers and keeps only attack with friendly troops close by. Keeps also raise MP</li>
       <li><b>Shrines</b> (250 MP, up to 3 in your camp): each gives your troops +5% attack and -5% damage taken. The enemy builds them too in later battles</li>
-      <li>Build a <b>Dock</b> (80 MP) on a shore to launch <b>warships</b> (100 MP). Ships sail only on water and shoot the shore (only arrows can hit them). Select troops and tap a ship to board (warship 20, sekibune 40, atakebune 80, tekkosen 300). Passengers count toward the 2,000 troops per side. Ships themselves do not; select the ship and tap land to sail to the shore and land them anywhere but cliffs. Upgrade beside a dock: <b>Sekibune</b> (150) → <b>Atakebune</b> (300). Upgrading a dock makes a <b>Shipyard</b> (400): beside it an atakebune becomes an ironclad <b>Tekkosen</b> (600, carries 300). Select a ship and tap it to land its troops right there. In Conquest ships unlock in Hokuriku, horse archers in the second region, Akazonae in San-yo</li>
+      <li>Build a <b>Dock</b> (80 MP) on a shore to launch <b>warships</b> (100 MP). Ships sail only on water and shoot the shore (only arrows can hit them). Select troops and tap a ship to board (warship 20, sekibune 40, atakebune 80, tekkosen 300). Passengers count toward the 2,000 limit except for campaign reinforcements. Ships themselves do not; select the ship and tap land to sail to the shore and land them anywhere but cliffs. Upgrade beside a dock: <b>Sekibune</b> (150) → <b>Atakebune</b> (300). Upgrading a dock makes a <b>Shipyard</b> (400): beside it an atakebune becomes an ironclad <b>Tekkosen</b> (600, carries 300). Select a ship and tap it to land its troops right there. In Conquest ships unlock in Hokuriku, horse archers in the second region, Akazonae in San-yo</li>
       <li>Any soldier holding position <b>right behind your fence or wall</b> — even swords, spears and riders — shoots arrows at enemies approaching the wall (a little weaker than archers)</li>
       <li><b>Fences in the enemy camp</b>: with 10+ of your soldiers on the spot, outnumbering nearby enemies at least 2 to 1, you can put up fences even inside the enemy camp</li>
       <li><b>Sappers</b> tear down fences, walls and towers quickly but are weak against soldiers</li>
@@ -12709,7 +12837,7 @@ ${EN()?`      <li><b>Skirmish</b> is a small one-screen battle. <b>Conquest</b> 
       <li><b>堀</b>は自陣に掘れる（12MP）。味方の柵・城壁・櫓や兵（2人以上）のそばなら自陣の外にも掘れるが、MPは2倍（24MP）。中は歩く速さが1/5になる。敵の<b>工兵</b>は堀を少しずつ埋めてくる。<b>落とし穴</b>は敵が落ちるとしばらく出られない（7人で埋まる）</li>
       <li><b>築城</b>：柵→<b>石垣</b>(60)→<b>多聞櫓</b>(150)、櫓→<b>天守</b>(300)→<b>大天守</b>(600)。となり合う石垣はつながって城壁になる。多聞櫓は防御専用。櫓と天守はすぐそばに味方の兵がいるときだけ攻撃する。天守はMPも増やす。</li>
       <li><b>神社</b>（MP250、自陣に3つまで）：1つごとに味方の攻撃+5%、受けるダメージ-5%。敵も陣が進むと神社を建てる</li>
-      <li><b>船着場</b>（MP80）を水辺に建てると、そこから<b>船</b>（MP100）を出せる。船は水の上だけを進み弓で岸を射る（届くのは矢だけ）。兵を選んで船をタップすると乗船（船20人・関船40人・安宅船80人・鉄甲船300人。乗船中の兵も片軍2,000人の出撃枠に含む。船自体は枠を使わない）、船を選んで陸をタップすると岸へ向かい、絶壁でなければどこにでも上陸する。船着場のそばで「築城」すると<b>関船</b>(150)→<b>安宅船</b>(300)。船着場を築城すると<b>造船所</b>(400)になり、そのそばで安宅船を<b>鉄甲船</b>(600・300人乗り)にでき、船を大きくできる。船を選んでその船をタップすると、その場で上陸。天下布武では船は北陸から、弓騎は2つ目の地方から、赤備は山陽（中国地方）から使える</li>
+      <li><b>船着場</b>（MP80）を水辺に建てると、そこから<b>船</b>（MP100）を出せる。船は水の上だけを進み弓で岸を射る（届くのは矢だけ）。兵を選んで船をタップすると乗船（船20人・関船40人・安宅船80人・鉄甲船300人。乗船中も本隊は2,000人の枠に含み、全国平定の援軍は別枠。船自体は枠を使わない）、船を選んで陸をタップすると岸へ向かい、絶壁でなければどこにでも上陸する。船着場のそばで「築城」すると<b>関船</b>(150)→<b>安宅船</b>(300)。船着場を築城すると<b>造船所</b>(400)になり、そのそばで安宅船を<b>鉄甲船</b>(600・300人乗り)にでき、船を大きくできる。船を選んでその船をタップすると、その場で上陸。天下布武では船は北陸から、弓騎は2つ目の地方から、赤備は山陽（中国地方）から使える</li>
       <li><b>柵・石垣・多聞櫓のすぐ後ろ</b>で待機している兵は、剣・槍・騎馬でも、塀に近づく敵に弓を射かける（弓兵より少し弱い）</li>
       <li><b>敵陣の柵</b>：その場に味方が10人以上いて、近くの敵の2倍以上いれば、敵陣の中にも柵を建てられる</li>
       <li><b>工兵</b>は柵・石垣・櫓を壊すのが速いが、人との戦いには弱い</li>
@@ -12813,6 +12941,7 @@ function hudText(el,v){const str=String(v);if(el.textContent!==str)el.textConten
 function hudHTML(el,v){if(el._hudHTML!==v){el.innerHTML=v;el._hudHTML=v;}}
 function updateButtons(){
   if(!S)return;
+  const ktHudRoom=S.kt&&mode!=='cmd'?ktMainRoom():0;
   for(const kd of ORDER){
     const b=$('#ub-'+kd),ct=b.querySelector('.ct');
     if(kd==='cmd'){b.classList.toggle('sel',mode==='cmd');hudText(ct,mode==='cmd'?(filt==='all'?TT('全兵種','all'):TT(K[filt].n+'のみ',nm(K[filt])+' only')):TT('囲む','circle'));continue;}
@@ -12820,7 +12949,7 @@ function updateButtons(){
     const hide=!(S.kt&&UNITK.includes(kd))&&(!!(k.large&&!FOG)||((kd==='ship'||kd==='dock')&&!S.hasWater));if(b.hidden!==hide)b.hidden=hide;
     if(S.kt&&UNITK.includes(kd)){const local=S.kt.watch?.place,left=ktPlacePool()[kd]||0;b.classList.remove('lock');
       if(mode==='cmd'){b.classList.toggle('sel',filt===kd);b.classList.toggle('poor',false);hudText(ct,TT('で選ぶ','select'));}
-      else{const mpc=local?0:ktDeployCost(kd,K[kd].size,(S.ktMain&&S.ktMain[kd]||0)>0);b.classList.toggle('sel',kd===sel&&mode==='place');b.classList.toggle('poor',left<=0||mpc>S.mp[0]);hudText(ct,(local?TT('守','Def '):TT('残','left '))+left+(mpc?' · '+mpc:''));}continue;}
+      else{const mpc=local?0:ktDraft(kd,false,ktHudRoom).cost;b.classList.toggle('sel',kd===sel&&mode==='place');b.classList.toggle('poor',left<=0||mpc>S.mp[0]);hudText(ct,(local?TT('守','Def '):TT('残','left '))+left+(mpc?' · '+mpc:''));}continue;}
     const lock=lvOf(kd)&&!unlocked(kd);b.classList.toggle('lock',!!lock);
     if(lock){b.classList.remove('sel');hudText(ct,lockLabel(kd));continue;}
     if(mode==='cmd'){const u=UNITK.includes(kd)||kd==='ship';b.classList.toggle('sel',filt===kd);b.classList.toggle('poor',!u);hudText(ct,u?TT('で選ぶ','select'):'—');}
@@ -13214,18 +13343,18 @@ function placeKind(x,y,sel,auto=false,watch=false){
   if(!ok&&sel==='fence'&&inEnemyZone(y)){toast(TT('敵陣に柵を建てるには、その場に味方が'+ENEMY_FENCE_N+'人以上いて、近くの敵の2倍以上いること','To build a fence in the enemy camp you need '+ENEMY_FENCE_N+'+ of your soldiers there, at least twice the enemies nearby'));return false;}
   if(!ok){toast(k.build?TT('櫓・柵は自陣か、味方が3人以上いる場所に建てられる','Build in your camp or where 3+ of your troops stand'):TT('兵を出せるのは自陣（下の青い帯）の通れる場所だけ','Troops can only be placed on open ground in your camp'));return false;}
   if(S.kt&&UNITK.includes(sel)){const local=auto?watch:S.kt.watch?.place,pool=local?S.kt.watch.pool:S.pool,left=pool[sel]||0;if(left<=0){toast(TT(nm(k)+'の兵はもう残っていません','No '+nm(k)+' left to place'));return false;}
-    const fromMain=!local&&(S.ktMain&&S.ktMain[sel]||0)>0,room=KT_MAXG-count(0);
-    if(room<=0){toast(TT(`同時出撃は後詰め・乗船中を含めて${KT_MAXG}人まで。空きが出たら追加できます`,`Field limit ${KT_MAXG} including reinforcements and passengers. Deploy more when space opens.`));return false;}
+    const draft=ktDraft(sel,local),room=draft.n;
+    if(room<=0){toast(TT(`本隊は乗船中を含めて${KT_MAXG}人まで。到着した援軍は別枠です`,`Main army limit ${KT_MAXG} including passengers. Arrived reinforcements are extra.`));return false;}
     let akaRoom=1e9;if(sel==='aka'){let na=0;for(const e of S.ents)if(e.side===0&&e.kind==='aka'&&e.hp>0)na++;akaRoom=KT_AKAMAX-na;if(akaRoom<=0){toast(TT(`赤備が戦場に出せるのは同時に${KT_AKAMAX}人まで`,`Up to ${KT_AKAMAX} Akazonae on the field at once`));return false;}}
     if(S.phase==='battle'){// no enemy soldier inside your camp: anywhere in it. Enemies inside: only the back strip
       const foe=campFoe(true);
       if(foe&&y<H-KT_REAR){toast(TT('敵が自陣に入っている間は、兵を出せるのは自陣の後ろ（いちばん下の帯）だけ','While the enemy is inside your camp, troops enter only at the back of it (the bottom strip)'));return false;}
       if(S.ents.some(e=>e.side===1&&!e.k.build&&e.hp>0&&Math.abs(e.x-x)<260&&Math.abs(e.y-y)<260)){toast(TT('敵が近くにいて、ここには兵を出せない','The enemy is too close to bring troops in here'));return false;}}
-    const n=Math.min(k.size,left,room,akaRoom),mpc=ktDeployCost(sel,n,fromMain);if(mpc>S.mp[0]){toast(TT(`開戦後に兵を出すにはMPが${mpc}いります`,`Bringing troops in once the battle is on costs ${mpc} MP`));return false;}
+    const n=Math.min(k.size,left,room,akaRoom),mpc=ktDeployCost(sel,n,!local&&!draft.relief);if(mpc>S.mp[0]){toast(TT(`開戦後に兵を出すにはMPが${mpc}いります`,`Bringing troops in once the battle is on costs ${mpc} MP`));return false;}
     if(crowded(0,sel,x,y)){toast(TT('ここは兵がいっぱいです。少し離れた所に置こう','Too crowded here. Place them a little further away'));return false;}
-    if(!spawn(0,sel,x,y,n))return false;S.mp[0]-=mpc;
+    if(!spawn(0,sel,x,y,n,draft.relief))return false;S.mp[0]-=mpc;
     if(local)ktTagWatch(S.kt.watch,sel,n);
-    else{pool[sel]-=n;S.ktOut=(S.ktOut||0)+n;ktTakeSquad(sel,n);}
+    else{pool[sel]-=n;S.ktOut=(S.ktOut||0)+n;ktTakeSquad(sel,n,draft.relief);}
     if(auto)return true;
     SFX.place();S.fx.push({ty:'text',x,y:y-12,txt:(local?TT('守','Def '):TT('残','left '))+pool[sel],col:'#6b4d0e',life:.8,max:.8});updateButtons();return true;}
   if(S.mp[0]<k.cost){toast(TT('MPが足りません','Not enough MP'));return false;}
