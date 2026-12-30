@@ -1,5 +1,5 @@
 // Install the game before replacing the running copy. A missing shortcut icon isn't a game failure.
-const VER='v189',PREFIX='buke-keep3d-',CACHE=PREFIX+VER,BASE=self.registration.scope;
+const VER='v190',PREFIX='buke-keep3d-',CACHE=PREFIX+VER,BASE=self.registration.scope;
 const MARK='name="app-id" content="buke-kassen-3d"';
 const MODELS={
   "bld3d.js": "dc7274f7c2d8ae23662769cfab3a9396be286059422c3c210ecec7c0e7792722",
@@ -12,9 +12,11 @@ const MODELS={
 // Keep install metadata independent of the game's release number.
 // An update may reuse only the original, unpadded resources.
 const HOME={
-  "manifest.webmanifest": "5cfcd595a97ea022433a8a6ccce44744cfc442a6f301da284fcf2a7b30ded272",
-  "buke-home-192.png": "2fefe7ce46fe1b850e4bb4aa8c1c0445e560c4a927e5563664dd860822db2a23",
-  "buke-home-512.png": "4c2e10f77111dd7a47c0511e0b2ca047e3b5d8e8fa07cc062dd11c1b3a8f8414"
+  "manifest.webmanifest": "dbd377da8ca457d4a520998c1da94921baf934b1e68041346100268774cd0e1c",
+  "buke-round-192.png": "d2fd81147e1bef47e4f78e65b7e64e2ebb50b646e82e42b9a1d3d9d53e69bd14",
+  "buke-round-512.png": "be583c94864c378de3d34ffed652a9eae514eda7c117ef89bab054f849eee9e2",
+  "buke-edge-192.png": "06e90de51c056f9f7f9412d67c4f3a98785b6e0fe7b76f14220aac12e3fbab05",
+  "buke-edge-512.png": "9028adb8dd8fabf7c30299102ec81df05cb4a9fbf13f1a1ea435a06e03db6550"
 };
 const EXTRAS=Object.keys(HOME);
 const url=name=>new URL(name,BASE).href;
@@ -110,9 +112,9 @@ self.addEventListener('fetch',event=>{
   }
   // Installed copies may still request a historic manifest or icon.
   // Never select a legacy asset from a repository or a previous cache.
-  const old=/^icon-(?:maskable|plain|full)(?:-[^/]+)?-(192|512)\.png$/i.exec(path);
+  const old=/^(?:icon-(?:maskable|plain|full)(?:-[^/]+)?|buke-home)-(192|512)\.png$/i.exec(path);
   const touch=/^apple-touch-icon(?:-\d+x\d+)?(?:-precomposed)?\.png$/i.test(path);
-  const name=old?'buke-home-'+old[1]+'.png':touch?'buke-home-192.png':path;
+  const name=old?'buke-edge-'+old[1]+'.png':touch?'buke-edge-192.png':path;
   if(u.searchParams.has('u')&&!EXTRAS.includes(name))return;
   if(!Object.prototype.hasOwnProperty.call(MODELS,name)&&!EXTRAS.includes(name))return;
   event.respondWith((async()=>{
