@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#141817">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>武家合戦3D v204</title>
+<title>武家合戦3D v206</title>
 <meta name="app-id" content="buke-kassen-3d">
 <meta name="description" content="武士と足軽、千の兵を丸で囲んで指揮する戦国合戦ゲーム。家紋を掲げ、関東から国を攻め取り天下統一をめざせ。">
 <meta property="og:type" content="website">
@@ -711,10 +711,10 @@ const MODES={
 function setMode(m,dims){
   if(!MODES[m])m='nation';
   MODE=m;CFG=dims?{...MODES[m],W:dims.W,H:dims.H,PZ:dims.H-720}:MODES[m];FOG=!!CFG.fog;
-  W=CFG.W;H=CFG.H;PZ=CFG.PZ;EZ=CFG.EZ;EZ0=0;BUILD_TIME=CFG.bt;RS=CFG.rs;CELL=CFG.cell;ER=CFG.er;
+  W=CFG.W;H=CFG.H;PZ=CFG.PZ;EZ=CFG.EZ;EZ0=0;BUILD_TIME=CFG.bt;RS=CFG.rs;CELL=CFG.cell;ER=dims?.kt?(W*H>30e6?16:8):CFG.er;
   SC=W/1440;GW=W/CELL;GH=H/CELL;NC=GW*GH;EW=W/ER;EH=H/ER;
   HQP=[{x:W/2,y:H-CFG.hq},{x:W/2,y:CFG.hq}];
-  NOFF=DXs.map((dx,i)=>dx+DYs[i]*GW);HK=new Float32Array(NC*8);HV=new Int32Array(NC*8);
+  NOFF=DXs.map((dx,i)=>dx+DYs[i]*GW);HK=new Float32Array(Math.min(NC*8,65536));HV=new Int32Array(Math.min(NC*8,65536));
   if(typeof resetGrid==='function')resetGrid();
 }
 const K={
@@ -992,7 +992,7 @@ function applyStage(stage){
   EZ0=0;EZ=CFG.EZ;HQP[1]={x:W/2,y:CFG.hq};
   if(MODE!=='nation'||!WORLD||!WORLD.hqs)return;
   const p=WORLD.hqs[clamp(stage,1,5)-1];HQP[1]={x:p.x,y:p.y};
-  EZ=Math.min(PZ-900,p.y+630);EZ0=Math.max(0,p.y-560);
+  EZ=Math.min(PZ-(WORLD.atlas?80:900),p.y+630);EZ0=Math.max(0,p.y-560);
 }
 // outline of each region for 天下布武, in longitude/latitude (north is up; you start at the bottom).
 // 奥羽's box reaches west to Sado, Noto and Hida so those provinces are fought where they really are
@@ -1122,9 +1122,9 @@ function ktHydro(K,sea){
 // the coarse coastline cuts through it. Apply it to every seat in view,
 // never just to the two countries taking part in the current encounter.
 function ktSeats(K){
-  const rr=K.k*2.8;
+  
   for(const ll of Object.values(PROV_LL)){
-    const [x,y]=ktToPx(...ll);
+    const [x,y]=ktToPx(...ll),rr=K.k*2.8;
     for(let v=Math.max(0,Math.floor((y-rr)/ER));v<=Math.min(EH-1,(y+rr)/ER);v++)
       for(let u=Math.max(0,Math.floor((x-rr)/ER));u<=Math.min(EW-1,(x+rr)/ER);u++){
         const d=rr-Math.hypot((u+.5)*ER-x,(v+.5)*ER-y);
@@ -1149,7 +1149,7 @@ function ktGroundSites(K,hydro){
   for(const p of Object.keys(PROV_LL)){
     const o=ktWorks(p);if(!o)continue;
     for(const a of [o.cs,o.tr])for(const w of a||[]){
-      const [x,y]=ktToPx(w.lo,w.la);
+      const [x,y]=ktSitePosition(w);
       if(!(x>2&&y>2&&x<W-2&&y<H-2))continue;
       const c=cellOf(x,y);
       if(blk[c]&&(w.site===KT_ATLAS_VERSION||bil(SEA,x,y)>=0&&bil(hydro.channel,x,y)>=0&&bil(MS,x,y)<=.62))blk[c]=0;
@@ -1161,31 +1161,11 @@ function ktGroundSites(K,hydro){
 // shore, use the closest accessible position in the deployment area.
 function ktCampSites(K){
   if(!(K.fronts?.length>1))return;
-  const f=dijkstra(goalCells(HQP[0].x,HQP[0].y,20));
-  const centres=K.fronts.map(from=>{
+  K.camps=K.fronts.map(from=>{
     const [x,y]=ktToPx(...PROV_LL[from]);
-    return {from,x,y};
+    return {x,y,from};
   });
-  const land=centres.some(p=>p.x>=0&&p.x<W&&p.y>=0&&p.y<H&&f.D[cellOf(p.x,p.y)]<1e9);
-  const seats=K.camps=[];
-  for(const p of centres){
-    let best=null,score=Infinity;
-    const rate=(x,y,space)=>{
-      const d=(x-p.x)**2+(y-p.y)**2;
-      if(d>=score||x<65||x>W-65||y<80||y>PZ-500||!passable(x,y)||
-         land&&f.D[cellOf(x,y)]>=1e9&&ktLandAdj(K.own,p.from)||seats.some(q=>(x-q.x)**2+(y-q.y)**2<space*space))return;
-      if(space>170&&(!passable(x-32,y)||!passable(x+32,y)||!passable(x,y+32)))return;
-      best={x,y,from:p.from};score=d;
-    };
-    rate(p.x,p.y,340);
-    for(const space of [340,160,60]){
-      if(score===0)break;
-      for(let y=88;y<=PZ-500;y+=CELL)for(let x=72;x<W-65;x+=CELL)rate(x,y,space);
-      if(best)break;
-    }
-    if(best)seats.push(best);
-  }
-  if(seats.length)HQP[1]={x:seats[0].x,y:seats[0].y};
+  HQP[1]={x:K.camps[0].x,y:K.camps[0].y};
 }
 // Seats retain their map positions. A rally point is only a route, never an entity.
 function raidSites(b){
@@ -1692,13 +1672,14 @@ function ktOpenFronts(KT){
 }
 
 async function makeWorld(level,progress){
-  const SHP=regionShape(level),PL=SHP?shapePolys(SHP):null;
+  const SHP=regionShape(level),PL=SHP&&!SHP.kt?shapePolys(SHP):null;
   let GEO=null;
   const atlas=!!SHP?.kt;
   if(atlas){
     TR=null;
     const seat=p=>{const [x,y]=ktToPx(...PROV_LL[p]);return {x,y};};
     HQP=[seat(SHP.own),seat(SHP.enemy)];
+    PZ=Math.round(HQP[0].y)-320;
   }else if(SHP){HQP[0].x=Math.round(pickLandX(PL,(H-CFG.hq)/H,SHP.sx));const ty=Math.max(CFG.hq,(SHP.ty||0)*H);HQP[1]={x:Math.round(pickLandX(PL,ty/H,SHP.tx)),y:Math.round(ty)};
     GEO=SHP.kt?null:geoTargets(SHP,PL,SHP.landing?10:Math.round((level-900)/37));if(GEO&&GEO[4])HQP[1]={x:Math.round(GEO[4].x),y:Math.round(GEO[4].y)};}
   if(WORLD&&WORLD.seed===level&&WORLD.mode===MODE&&WORLD.blk0&&!(SHP&&SHP.kt)){// (国盗り fields change between battles: always redrawn)
@@ -1707,11 +1688,11 @@ async function makeWorld(level,progress){
   const R=rng(level*7919+13+(MODE==='nation'?99991:0));
   // coastline: signed distance to the region outline (positive on land), with a noisy shore
   SEA=null;
-  if(SHP){const nS=makeNoise(rng(level*31+11));
+  if(SHP&&!atlas){const nS=makeNoise(rng(level*31+11));
     const onEdge=(a,b)=>(Math.abs(a[0]-b[0])<1e-6&&(a[0]<=1||a[0]>=W-1))||(Math.abs(a[1]-b[1])<1e-6&&(a[1]<=1||a[1]>=H-1));
     const edges=[];for(const p of PL.land)for(let i=0,j=p.length-1;i<p.length;j=i++)if(!onEdge(p[i],p[j]))edges.push([p[j],p[i]]);
     for(const p of PL.lakes)for(let i=0,j=p.length-1;i<p.length;j=i++)edges.push([p[j],p[i]]);
-    const sd=(x,y)=>{const wx=atlas?x:x+(fbm(nS,x/260,y/260)-.5)*150,wy=atlas?y:y+(fbm(nS,x/260+30,y/260+7)-.5)*150;
+    const sd=(x,y)=>{const wx=x+(fbm(nS,x/260,y/260)-.5)*150,wy=y+(fbm(nS,x/260+30,y/260+7)-.5)*150;
       const inside=PL.land.some(p=>inPolyXY(wx,wy,p))&&!PL.lakes.some(p=>inPolyXY(wx,wy,p));let d=1e12;
       for(const[a,b]of edges){const ex=b[0]-a[0],ey=b[1]-a[1],t=clamp(((wx-a[0])*ex+(wy-a[1])*ey)/(ex*ex+ey*ey),0,1),dx=wx-a[0]-ex*t,dy=wy-a[1]-ey*t;d=Math.min(d,dx*dx+dy*dy);}
       let s=inside?Math.sqrt(d):-Math.sqrt(d);
@@ -1721,7 +1702,7 @@ async function makeWorld(level,progress){
     SEA=new Float32Array(EW*EH);for(let j=0;j<EH;j++){for(let i=0;i<EW;i++)SEA[j*EW+i]=sd((i+.5)*ER,(j+.5)*ER);if(j%80===0){progress(.01+.02*j/EH,TT('海岸線を引いています','Drawing the coastline'));await sleep();}}}
   const seaAt=(x,y)=>SEA?SEA[clamp(y/ER|0,0,EH-1)*EW+clamp(x/ER|0,0,EW-1)]:1e9;
   const C=CFG,sq=Math.sqrt(SC);
-  if(atlas)ktSeats(SHP);
+  if(atlas){progress(.01,TT('地形をつないでいます','Joining terrain tiles'));await ktAssemble(SHP,progress);}
   const hydro=atlas?ktHydro(SHP,seaAt):null;
   const RV=[];
   if(!atlas&&C.rivers>=1)RV.push(...makeRiver(R,H/2,false));
@@ -1760,18 +1741,11 @@ async function makeWorld(level,progress){
   const gsum=(x,y)=>{let s=0;for(const h of bands[clamp(y/band|0,0,bands.length-1)]){const dx=x-h.x,dy=y-h.y,u=dx*h.c+dy*h.s,v=-dx*h.s+dy*h.c;s+=h.a*Math.exp(-(u*u/(h.rx*h.rx)+v*v/(h.ry*h.ry)));}return s;};
   const massif=(x0,y0)=>{const x=x0+(fbm(nW,x0/170,y0/170)-.5)*150*Math.min(sq,1.2),y=y0+(fbm(nW,x0/170+40,y0/170+9)-.5)*150*Math.min(sq,1.2);let s=0;for(const h of M){const dx=x-h.x,dy=y-h.y;if(Math.abs(dx)>h.rx*3.2||Math.abs(dy)>h.ry*3.2)continue;const u=dx*h.c+dy*h.s,v=-dx*h.s+dy*h.c;s=Math.max(s,Math.exp(-(u*u/(h.rx*h.rx)+v*v/(h.ry*h.ry))));}return s;};
   const pondD=(x,y)=>{if(hydro)return bil(hydro.channel,x,y);let d=1e9;for(const p of P)d=Math.min(d,Math.hypot(x-p.x,y-p.y)-p.r);return d;};
-  progress(.03,TT('地形をつくっています','Shaping the land'));await sleep();
-  E=new Float32Array(EW*EH);MS=new Float32Array(EW*EH);
-  for(let j=0;j<EH;j++){
+  progress(atlas?.17:.03,TT('地形をつくっています','Shaping the land'));await sleep();
+  if(!atlas){E=new Float32Array(EW*EH);MS=new Float32Array(EW*EH);}
+  if(!atlas)for(let j=0;j<EH;j++){
     const y=(j+.5)*ER;
     for(let i=0;i<EW;i++){
-      if(atlas){
-        const p=j*EW+i,[lo,la]=ktToGeo((i+.5)*ER,y),z=ktAltitude(lo,la);
-        E[p]=SEA[p]<0?.02:clamp(z,0,1);
-        const raw=.12+.82*Math.log1p(ktMetres(lo,la)/110)/3.6;
-        MS[p]=SEA[p]<0?-1:clamp((raw-.72)*4,0,.86);
-        continue;
-      }
       const x=(i+.5)*ER,m=massif(x,y),rd=riverD(x,y)[0];
       let e=.3+(fbm(nA,x/300,y/300)-.5)*.3+gsum(x,y)+m*.75-.24*Math.exp(-((rd/(95*Math.max(Math.min(sq,1.2),.6)))**2));
       if(SEA){const s=SEA[j*EW+i];if(s<0)e=.02;else if(s<160)e-=.2*(1-s/160)**2;}
@@ -1832,7 +1806,7 @@ async function makeWorld(level,progress){
   for(let n=0;n<40000&&f.nb[c]>=0;n++){path.push(c);c+=NOFF[f.nb[c]];}
   const roadPts=[];
   const mark=(cc)=>{const cx=cc%GW,cy=cc/GW|0,rr=CELL>=16?0:1;for(let dy=-rr;dy<=rr;dy++)for(let dx=-rr;dx<=rr;dx++){const x=cx+dx,y=cy+dy;if(x<0||y<0||x>=GW||y>=GH)continue;const k=y*GW+x;if(blk[k])continue;road[k]=1;if(spd[k]>=1){spd[k]=1.15;cost[k]=.85;}}};
-  for(const cc of path){mark(cc);const mc=(GH-1-(cc/GW|0))*GW+(GW-1-cc%GW);mark(mc);roadPts.push([(cc%GW+.5)*CELL,((cc/GW|0)+.5)*CELL]);}
+  if(!atlas)for(const cc of path){mark(cc);const mc=(GH-1-(cc/GW|0))*GW+(GW-1-cc%GW);mark(mc);roadPts.push([(cc%GW+.5)*CELL,((cc/GW|0)+.5)*CELL]);}
   // early maps: a 高台 on your road just ahead of the camp border, with room in front of it for a moat
   let hill=null;{const str=MODE==='nation'?[0,1,.8,.55][Math.round((level-900)/37)]||0:level<=2?1:level<=4?.75:level<=6?.5:0;
     if(!atlas&&str>0&&roadPts.length){const depth=H-PZ,rx=clamp(depth*.2,45,150),ry=rx*.7,ty=PZ+ry*1.9+Math.min(40,depth*.06);
@@ -1878,14 +1852,14 @@ async function makeWorld(level,progress){
       for(let dy=-rr;dy<=rr;dy++)for(let dx=-rr;dx<=rr;dx++){const cx=c0x+dx,cy=c0y+dy;if(cx<0||cy<0||cx>=GW||cy>=GH)continue;const c=cy*GW+cx;
         if(Math.hypot((cx+.5)*CELL-p.x,(cy+.5)*CELL-p.y)<r){if(blk[c]===1)blk[c]=0;if(spd[c]<1){spd[c]=1;cost[c]=1;}}}}
   }
-  WORLD={atlas,hydro,hill,rivers:RV,cross:allCross,ry:RV[0]?RV[0].ry:(x=>-1e6),forts,M,P,roadPts,roads:[road1,road2],riverD,pondD,nB,nD,level,seed:level,mode:MODE,hqs,blk0:blk.slice()};
+  WORLD={atlas,hydro,hill,rivers:RV,cross:allCross,ry:RV[0]?RV[0].ry:(x=>-1e6),forts,M,P,roadPts,roads:atlas?ktWindowRoads(SHP):[road1,road2],riverD,pondD,nB,nD,level,seed:level,mode:MODE,hqs,blk0:blk.slice()};
   WORLD.paddies=SHP&&SHP.kt?ktPaddies():[];// 国盗り: your fields, part of the ground
   for(const f of WORLD.paddies){const r=Math.hypot(f.w,f.h)/2+6,c0x=f.x/CELL|0,c0y=f.y/CELL|0,rr=Math.ceil(r/CELL);for(let dy=-rr;dy<=rr;dy++)for(let dx=-rr;dx<=rr;dx++){const cx=c0x+dx,cy=c0y+dy;if(cx<0||cy<0||cx>=GW||cy>=GH)continue;const c=cy*GW+cx;
       const px=(cx+.5)*CELL-f.x,py=(cy+.5)*CELL-f.y,co=Math.cos(-(f.rot||0)),si=Math.sin(-(f.rot||0)),lx=px*co-py*si,ly=px*si+py*co;
       if(Math.abs(lx)<f.w/2&&Math.abs(ly)<f.h/2&&!blk[c]&&!road[c]){spd[c]=Math.min(spd[c],.5);cost[c]=Math.max(cost[c],1.9);}}}// paddies: wading through mud
   TILES.clear();TQ.length=0;
   progress(.25,TT('全体図を描いています','Painting the overview'));await sleep();
-  OVRS=atlas?.5:Math.min(.5,1400/Math.max(W,H)*1.5);
+  OVRS=atlas?Math.min(.5,3584/Math.max(W,H),Math.sqrt(4.3e6/(W*H))):Math.min(.5,1400/Math.max(W,H)*1.5);
   OV=document.createElement('canvas');OV.width=Math.round(W*OVRS);OV.height=Math.round(H*OVRS);
   await paintArea(OV.getContext('2d'),0,0,W,H,OVRS,atlas,p=>progress(.25+.35*p,TT('全体図を描いています','Painting the overview')));
   const ntx=Math.ceil(W/TILE),nty=Math.ceil(H/TILE);
@@ -2034,8 +2008,13 @@ function drawTerrain(vr){
 /* ---------- flow fields (Dijkstra over the grid) ---------- */
 function dijkstra(goals,B=blk,partial=false){
   const D=new Float32Array(NC).fill(1e9),nb=new Int8Array(NC).fill(-2),done=new Uint8Array(NC);let n=0;
-  const keys=partial?[]:HK,nodes=partial?[]:HV;
-  const push=(k,v)=>{let i=n++;while(i>0){const p=(i-1)>>1;if(keys[p]<=k)break;keys[i]=keys[p];nodes[i]=nodes[p];i=p;}keys[i]=k;nodes[i]=v;};
+  let keys=partial?[]:HK,nodes=partial?[]:HV;
+  const push=(k,v)=>{
+    if(!partial&&n===keys.length){
+      const h=new Float32Array(n*2),v2=new Int32Array(n*2);h.set(HK);v2.set(HV);
+      HK=h;HV=v2;keys=h;nodes=v2;
+    }
+    let i=n++;while(i>0){const p=(i-1)>>1;if(keys[p]<=k)break;keys[i]=keys[p];nodes[i]=nodes[p];i=p;}keys[i]=k;nodes[i]=v;};
   const pop=()=>{const v=nodes[0],lk=keys[--n],lv=nodes[n];let i=0;for(;;){let l=2*i+1;if(l>=n)break;if(l+1<n&&keys[l+1]<keys[l])l++;if(keys[l]>=lk)break;keys[i]=keys[l];nodes[i]=nodes[l];i=l;}keys[i]=lk;nodes[i]=lv;return v;};
   for(const g of goals){if(B[g])continue;D[g]=0;nb[g]=-1;push(0,g);}
   function grow(target,remaining){
@@ -2060,7 +2039,12 @@ function dijkstra(goals,B=blk,partial=false){
 }
 function dijkstraW(goals){// the same flow field, over water
   const D=new Float32Array(NC).fill(1e9),nb=new Int8Array(NC).fill(-2),done=new Uint8Array(NC);let n=0;
-  const push=(k,v)=>{let i=n++;while(i>0){const p=(i-1)>>1;if(HK[p]<=k)break;HK[i]=HK[p];HV[i]=HV[p];i=p;}HK[i]=k;HV[i]=v;};
+  const push=(k,v)=>{
+    if(n===HK.length){
+      const h=new Float32Array(n*2),v2=new Int32Array(n*2);h.set(HK);v2.set(HV);
+      HK=h;HV=v2;
+    }
+    let i=n++;while(i>0){const p=(i-1)>>1;if(HK[p]<=k)break;HK[i]=HK[p];HV[i]=HV[p];i=p;}HK[i]=k;HV[i]=v;};
   const pop=()=>{const v=HV[0],lk=HK[--n],lv=HV[n];let i=0;for(;;){let l=2*i+1;if(l>=n)break;if(l+1<n&&HK[l+1]<HK[l])l++;if(HK[l]>=lk)break;HK[i]=HK[l];HV[i]=HV[l];i=l;}HK[i]=lk;HV[i]=lv;return v;};
   for(const g of goals){if(blk[g]!==2)continue;D[g]=0;nb[g]=-1;push(0,g);}
   while(n>0){const c=pop();if(done[c])continue;done[c]=1;const cx=c%GW,cy=(c/GW)|0;
@@ -2146,7 +2130,7 @@ async function newGame(level,tut,replay){
   const KT=KT_GO;KT_GO=null;
   battleViewKey=KT||tut&&SAVE.tkt&&MODE==='nation'?'kt':MODE;// 国盗り: a fixed army against a fixed garrison
   const NAT=MODE==='nation',kuni=NAT?Math.floor((level-1)/5)+1:0,stage=NAT?(level-1)%5+1:0;
-  if(KT)KT_SHP=ktShape(KT.bottom,KT.top,null,KT.columns?.filter(c=>!c.via).map(c=>c.from));// 国盗り: the field between the two capitals, turned the way you march
+  if(KT)KT_SHP=ktShape(KT.bottom,KT.top,null,ktFronts(KT));// 国盗り: the field between the two capitals, turned the way you march
   let LAND=KT?KT_SHP.naval:NAT&&isLanding(level);
   await makeWorld(KT?ktSeed(KT.bottom,KT.top):NAT?(LAND?LANDING_SEED:900+kuni*37):level,(p,t)=>{$('#loadBar').style.width=(p*100)+'%';if(t)$('#loadTxt').textContent=t;});
   if(KT)LAND=KT_SHP.naval;
@@ -2205,7 +2189,35 @@ function capturedDefence(e){
 }
 function nationWon(){return !S.kt&&MODE==='nation'&&S.over==='win'&&S.tut<0;}
 function standing(e){return e.side===0&&e.hp>0&&e.k.build&&e.kind!=='hq'&&!e.full;}
-function workKind(e){return e.k.pit?{k:e.kind,n:e.n||0}:{k:e.kind};}
+// Axis in east/south space. Preserve the original number on save so reloading
+// a different front does not accumulate angular rounding errors.
+function ktBearing(){return Math.atan2(KT_SHP.s,KT_SHP.c);}
+function ktOrient(e,c,list){
+  if(!e.k.hw)return;
+  let bearing=c.axis;
+  if(!Number.isFinite(bearing)){
+    // Old saves had centres only. Infer a row from the closest neighbour.
+    let best=47;
+    for(const q of list){
+      if(q===c||!K[q.k]?.hw)continue;
+      const x=(q.lo-c.lo)*90,y=(c.la-q.la)*111,d=Math.hypot(x,y)*KT_SITE_SCALE;
+      if(d>1&&d<best){best=d;bearing=Math.atan2(y,x);}
+    }
+    if(!Number.isFinite(bearing))bearing=ktBearing();
+  }
+  e.axis=bearing;
+  const a=bearing-ktBearing();
+  e.wa=Math.atan2(Math.sin(2*a),Math.cos(2*a))*.5;
+  e.wc=Math.cos(e.wa);e.ws=Math.sin(e.wa);
+}
+function wallAlong(o,x,y){return (x-o.x)*(o.wc??1)+(y-o.y)*(o.ws||0);}
+function wallAcross(o,x,y){return (y-o.y)*(o.wc??1)-(x-o.x)*(o.ws||0);}
+function wallGap(o,x,y){return Math.hypot(Math.max(0,Math.abs(wallAlong(o,x,y))-o.k.hw),wallAcross(o,x,y));}
+function wallScreen(a,p,r){
+  const angle=(a.wa||0)+(ROT?Math.PI/2:0),x=r*Math.cos(angle),y=r*Math.sin(angle);
+  return [p.x-x,p.y-y,p.x+x,p.y+y];
+}
+function workKind(e){if(S?.kt&&e.k.hw)return {k:e.kind,axis:e.axis??ktBearing()};return e.k.pit?{k:e.kind,n:e.n||0}:{k:e.kind};}
 function intact(t){return t.hp==null||t.hp>0;}
 function fieldWorks(){
   const trenches=[],idx=[];
@@ -2213,7 +2225,7 @@ function fieldWorks(){
   return {castles:S.ents.filter(e=>standing(e)||(nationWon()&&capturedDefence(e))).map(e=>({x:e.x,y:e.y,...workKind(e)})),trenches};
 }
 function restoreWork(c,x,y,side=0){
-  if(!K[c.k]?.build||c.k==='hq'||!passable(x,y)||(K[c.k].dock&&!nearWater(x,y,40)))return;
+  if(!K[c.k]?.build||c.k==='hq'||!passable(x,y)||(K[c.k].dock&&!(S.kt&&c.site===KT_ATLAS_VERSION)&&!nearWater(x,y,40)))return;
   const e=mk(side,c.k,x,y);if(e.k.pit)e.n=c.n||0;return e;
 }
 // Remap links only to points actually placed, even when some points are outside this map.
@@ -2221,7 +2233,7 @@ function restoreMoat(points,project,onPlaced){
   const idx=[];
   points.forEach((t,i)=>{
     const [x,y]=project(t);
-    if(tryTrench(x,y,idx[t.l]??-1,true)!=='ok')return;
+    if(tryTrench(x,y,idx[t.l]??-1,true,!!S.kt)!=='ok')return;
     idx[i]=S.trenches.length-1;onPlaced?.(S.trenches[idx[i]],i);
   });
 }
@@ -2402,7 +2414,7 @@ function routeWorker(){
   self.onmessage=({data:m})=>{
     if(m.map){
       ({GW,GH,NC,blk,TR,cost,DXs,DYs}=m.map);
-      if(!HK||HK.length<NC*8){HK=new Float32Array(NC*8);HV=new Int32Array(NC*8);}
+      if(!HK||HK.length<Math.min(NC*8,65536)){HK=new Float32Array(Math.min(NC*8,65536));HV=new Int32Array(Math.min(NC*8,65536));}
     }
     const {D,nb}=dijkstra(m.goals,m.mask||blk);
     self.postMessage({id:m.id,D,nb},[D.buffer,nb.buffer]);
@@ -2460,7 +2472,7 @@ function aiRoute(x,y){
   let f=S.fcache.get(key);
   if(!f){
     f=enqueueRoute(g);S.fcache.set(key,f);
-    if(S.fcache.size>24)S.fcache.delete(S.fcache.keys().next().value);
+    if(S.fcache.size>Math.min(24,Math.max(3,Math.floor(2500000/NC))))S.fcache.delete(S.fcache.keys().next().value);
   }
   return f;
 }
@@ -2490,7 +2502,7 @@ function refreshRoutes(){
       if(!goals.length){e.fld=e.noWall=null;continue;}
       f=enqueueRoute(goals,e.fld,avoid?(masks[e.side]??=fenceBlk(e.side)):null);
       if(avoid)f.fence=1;
-      else if(S.fcache.size<24)S.fcache.set(goals[0],f);
+      else if(S.fcache.size<Math.min(24,Math.max(3,Math.floor(2500000/NC))))S.fcache.set(goals[0],f);
       groups.set(key,f);
     }
     e.fld=f;e.noWall=avoid?f:null;
@@ -2509,7 +2521,7 @@ function rebuildHQFields(){
 function fieldToW(x,y){
   const g=goalCellsW(x,y,20),key=g[0];if(key===undefined)return null;
   let f=S.fcache.get('w'+key);
-  if(!f){f=dijkstraW(g);f.gx=((key%GW)+.5)*CELL;f.gy=(((key/GW)|0)+.5)*CELL;S.fcache.set('w'+key,f);if(S.fcache.size>24)S.fcache.delete(S.fcache.keys().next().value);}
+  if(!f){f=dijkstraW(g);f.gx=((key%GW)+.5)*CELL;f.gy=(((key/GW)|0)+.5)*CELL;S.fcache.set('w'+key,f);if(S.fcache.size>Math.min(24,Math.max(3,Math.floor(2500000/NC))))S.fcache.delete(S.fcache.keys().next().value);}
   return f;
 }
 function shipAdvField(){// ships on the attack head for the water nearest the enemy HQ
@@ -2520,12 +2532,21 @@ function shipAdvField(){// ships on the attack head for the water nearest the en
 // Used only when the opening lies within 60 degrees either side of the line from the target to the soldier (detourOK);
 // further round than that, the soldier goes straight on and breaks through as before.
 function fenceBlk(side){const B=blk.slice();for(const o of S.ents){if(o.side===side||!o.k.hw||o.hp<=0)continue;const m=o.r+5;
+    if(o.wa){
+      const r=m+o.k.hw;
+      for(let j=Math.max(0,(o.y-r)/CELL|0);j<GH&&j*CELL<=o.y+r;j++)
+        for(let i=Math.max(0,(o.x-r)/CELL|0);i<GW&&i*CELL<=o.x+r;i++){
+          const x=(i+.5)*CELL,y=(j+.5)*CELL,c=j*GW+i;
+          if(!B[c]&&Math.abs(wallAcross(o,x,y))<=m+CELL*.5&&Math.abs(wallAlong(o,x,y))<=r+CELL*.5)B[c]=5;
+        }
+      continue;
+    }
     const x0=Math.max(0,(o.x-o.k.hw-m)/CELL|0),x1=Math.min(GW-1,(o.x+o.k.hw+m)/CELL|0),y0=Math.max(0,(o.y-m)/CELL|0),y1=Math.min(GH-1,(o.y+m)/CELL|0);
     for(let cy=y0;cy<=y1;cy++)for(let cx=x0;cx<=x1;cx++){const c=cy*GW+cx;if(!B[c])B[c]=5;}}return B;}
 function fieldToF(x,y,side){const g=goalCells(x,y,14);if(g[0]===undefined)return null;
   let fk='';for(const o of S.ents)if(o.side!==side&&o.k.hw&&o.hp>0)fk+=o.id+',';const key='f'+side+':'+g[0]+':'+fk;
-  let f=S.fcache.get(key);if(!f){f=dijkstra(g,fenceBlk(side));f.fence=1;S.fcache.set(key,f);if(S.fcache.size>24)S.fcache.delete(S.fcache.keys().next().value);}return f;}
-function nearFence(u){let b=false;queryG(bgrid,u.x,u.y,u.r+80,o=>{if(!b&&o.side!==u.side&&o.k.hw&&o.hp>0&&Math.abs(u.y-o.y)<u.r+o.r+10&&Math.abs(u.x-o.x)<o.k.hw+60)b=true;});return b;}// in the line of a fence (fences run east-west)
+  let f=S.fcache.get(key);if(!f){f=dijkstra(g,fenceBlk(side));f.fence=1;S.fcache.set(key,f);if(S.fcache.size>Math.min(24,Math.max(3,Math.floor(2500000/NC))))S.fcache.delete(S.fcache.keys().next().value);}return f;}
+function nearFence(u){let b=false;queryG(bgrid,u.x,u.y,u.r+80,o=>{if(!b&&o.side!==u.side&&o.k.hw&&o.hp>0&&Math.abs(wallAcross(o,u.x,u.y))<u.r+o.r+10&&Math.abs(wallAlong(o,u.x,u.y))<o.k.hw+60)b=true;});return b;}// in the line of a fence (fences run east-west)
 function pathLen(f,u,n){let c=cellOf(u.x,u.y),L=0;if(f.nb[c]===-2)return 1e9;for(let i=0;i<n;i++){const k=f.nb[c];if(k<0)return L;L+=k<4?CELL:CELL*1.414;c+=NOFF[k];}return L+999;}
 function detourOK(f,u,tx,ty){let c=cellOf(u.x,u.y);if(!(f.D[c]<1e9))return false;const b0=Math.atan2(u.y-ty,u.x-tx);
   for(let i=0;i<6000;i++){const k=f.nb[c];if(k<0)break;c+=NOFF[k];const x=((c%GW)+.5)*CELL,y=(((c/GW)|0)+.5)*CELL;if(Math.hypot(x-tx,y-ty)<40)break;
@@ -2534,7 +2555,7 @@ function fieldTo(x,y){
   const g=goalCells(x,y,14),key=g[0];
   if(key===undefined)return null;
   let f=S.fcache.get(key);
-  if(!f||f.pending){f=dijkstra(g);S.fcache.set(key,f);if(S.fcache.size>24)S.fcache.delete(S.fcache.keys().next().value);}
+  if(!f||f.pending){f=dijkstra(g);S.fcache.set(key,f);if(S.fcache.size>Math.min(24,Math.max(3,Math.floor(2500000/NC))))S.fcache.delete(S.fcache.keys().next().value);}
   return f;
 }
 function mk(side,kind,x,y){
@@ -2648,11 +2669,16 @@ function disembark(s,manual=false){
 }
 // fences in the enemy camp: 10+ of your soldiers close by, and at least twice the enemy soldiers around
 const ENEMY_FENCE_N=10;
+function ktWide(){return !!S?.kt&&(W>3584||HQP[0].y<H-834);}
+function homeLeft(){return ktWide()?Math.max(0,HQP[0].x-1280):0;}
+function homeRight(){return ktWide()?Math.min(W,HQP[0].x+1280):W;}
+function homeEnd(){return ktWide()?Math.min(H,HQP[0].y+832):H;}
+function insideHome(x,y){return y>=PZ&&(!ktWide()||y<=homeEnd()&&x>=homeLeft()&&x<=homeRight());}
 function inEnemyZone(y){return y<=EZ&&y>=EZ0;}
 function enemyFenceOK(x,y){let n=0,en=0;query(x,y,90,o=>{if(o.k.build||o.hp<=0)return;const d=Math.hypot(o.x-x,o.y-y);if(o.side===0&&d<60)n++;else if(o.side===1&&d<90)en++;});return n>=ENEMY_FENCE_N&&n>=en*2;}
 function canBuild(side,x,y,kind){
   if(x<8||x>W-8||y<8||y>H-8||!passable(x,y))return false;
-  if(side===0){if(y>=PZ)return true;if(inEnemyZone(y))return kind==='fence'&&enemyFenceOK(x,y);}
+  if(side===0){if(insideHome(x,y))return true;if(inEnemyZone(y))return kind==='fence'&&enemyFenceOK(x,y);}
   else{if(y<=EZ&&y>=EZ0)return true;if(y>=PZ)return false;}
   let n=0;
   query(x,y,BUILD_R,o=>{if(o.side===side&&!o.k.build&&Math.hypot(o.x-x,o.y-y)<BUILD_R)n++;});
@@ -2699,20 +2725,20 @@ function nearOwnWall(x,y){if(y<=EZ&&y>=EZ0)return false;let n=0;
   for(const e of S.ents){if(e.side!==0)continue;const d=Math.hypot(e.x-x,e.y-y);
     if(e.k.build){if(TR_NEAR[e.kind]&&d<80)return true;}else if(d<60&&++n>=2)return true;}return false;}
 function trenchCost(y){return y<PZ?K.trench.cost*2:K.trench.cost;}
-function tryTrench(x,y,link,force){
+function tryTrench(x,y,link,force,restored=false){
   if(x<8||x>W-8||y>H-6||y<8)return'area';
-  if(!force&&y<PZ+6&&!nearOwnWall(x,y))return'area';
-  if(Math.hypot(x-HQP[0].x,y-HQP[0].y)<48)return'hq';
+  if(!force&&(!insideHome(x,y)||y<PZ+6)&&!nearOwnWall(x,y))return'area';
+  if(!restored&&Math.hypot(x-HQP[0].x,y-HQP[0].y)<48)return'hq';
   const cs=[],c0x=x/CELL|0,c0y=y/CELL|0;
-  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const cx=c0x+dx,cy=c0y+dy;if(cx<0||cy<0||cx>=GW||cy>=GH)continue;if(Math.hypot((cx+.5)*CELL-x,(cy+.5)*CELL-y)>Math.max(11,CELL*.75))continue;const c=cy*GW+cx;if(blk[c]===0&&!TR[c])cs.push(c);}
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const cx=c0x+dx,cy=c0y+dy;if(cx<0||cy<0||cx>=GW||cy>=GH)continue;if(Math.hypot((cx+.5)*CELL-x,(cy+.5)*CELL-y)>Math.max(11,CELL*.75))continue;const c=cy*GW+cx;if(blk[c]===0&&(restored||!TR[c]))cs.push(c);}
   if(!cs.length)return'dup';
-  for(const c of cs)TR[c]=1;
-  S.trenches.push({x,y,cells:cs,hp:100,l:link>=0&&S.trenches[link]&&Math.hypot(S.trenches[link].x-x,S.trenches[link].y-y)<30?link:-1});
+  for(const c of cs)TR[c]++;
+  S.trenches.push({x,y,cells:cs,hp:100,l:link>=0&&S.trenches[link]&&(restored||Math.hypot(S.trenches[link].x-x,S.trenches[link].y-y)<30)?link:-1});
   trenchChanged();drawTrenches();
   return'ok';
 }
 function fillTrench(t){
-  for(const c of t.cells)TR[c]=0;
+  for(const c of t.cells)if(TR[c])TR[c]--;
   const i=S.trenches.indexOf(t);if(i<0)return;
   S.trenches.splice(i,1);for(const o of S.trenches){if(o.l===i)o.l=-1;else if(o.l>i)o.l--;}
   trenchChanged();drawTrenches();
@@ -2736,7 +2762,8 @@ function enemyNearby(cx,cy,k,side){
   return false;
 }
 let emptyRings;
-function resetGrid(){occupiedCells.length=0;SGC=Math.ceil(W/CS);SGR=Math.ceil(H/CS);grid=[];gridS=[[],[]];bgrid=[];marchingOnly=new Uint8Array(SGC*SGR);emptyRings=[0,1,2].map(()=>new Uint8Array(SGC*SGR));sectorCols=Math.ceil(SGC/8);sectors=new Uint8Array(sectorCols*Math.ceil(SGR/8));for(let i=0;i<SGC*SGR;i++){grid.push([]);gridS[0].push([]);gridS[1].push([]);bgrid.push([]);}FW=Math.ceil(W/FC);FH=Math.ceil(H/FC);FV=new Uint8Array(FW*FH);}
+const emptyCell=Object.freeze([]);
+function resetGrid(){occupiedCells.length=0;SGC=Math.ceil(W/CS);SGR=Math.ceil(H/CS);grid=[];gridS=[[],[]];bgrid=[];marchingOnly=new Uint8Array(SGC*SGR);emptyRings=[0,1,2].map(()=>new Uint8Array(SGC*SGR));sectorCols=Math.ceil(SGC/8);sectors=new Uint8Array(sectorCols*Math.ceil(SGR/8));for(const a of [grid,gridS[0],gridS[1],bgrid]){a.length=SGC*SGR;a.fill(emptyCell);}FW=Math.ceil(W/FC);FH=Math.ceil(H/FC);FV=new Uint8Array(FW*FH);}
 function buildGrid(){
   marchingOnly.fill(0);sectors.fill(0);for(const m of emptyRings)m.fill(0);
   // Only occupied buckets can contain data from the previous step.
@@ -2747,7 +2774,7 @@ function buildGrid(){
     const cy=clamp(e.y/CS|0,0,SGR-1),cx=clamp(e.x/CS|0,0,SGC-1),i=cy*SGC+cx;
     e.sector=(cy>>3)*sectorCols+(cx>>3);
     sectors[e.sector]|=(1<<e.side)|(e.k.build?4:0);
-    if(!grid[i].length)occupiedCells.push(i);
+    if(!grid[i].length){occupiedCells.push(i);if(grid[i]===emptyCell){grid[i]=[];gridS[0][i]=[];gridS[1][i]=[];bgrid[i]=[];}}
     e.gridCell=i;grid[i].push(e);gridS[e.side][i].push(e);if(e.k.build)bgrid[i].push(e);}}
 function queryG(G,x,y,r,fn){
   const x0=Math.max(0,Math.floor((x-r)/CS)),x1=Math.min(SGC-1,Math.floor((x+r)/CS)),y0=Math.max(0,Math.floor((y-r)/CS)),y1=Math.min(SGR-1,Math.floor((y+r)/CS));
@@ -2757,7 +2784,7 @@ function query(x,y,r,fn){
   const x0=Math.max(0,Math.floor((x-r)/CS)),x1=Math.min(SGC-1,Math.floor((x+r)/CS)),y0=Math.max(0,Math.floor((y-r)/CS)),y1=Math.min(SGR-1,Math.floor((y+r)/CS));
   for(let cy=y0;cy<=y1;cy++)for(let cx=x0;cx<=x1;cx++){const c=grid[cy*SGC+cx];for(let i=0;i<c.length;i++)fn(c[i]);}
 }
-function gap(a,o){const dx=o.k.hw?Math.max(Math.abs(a.x-o.x)-o.k.hw,0):a.x-o.x;return Math.hypot(dx,a.y-o.y)-o.r;}
+function gap(a,o){return (o.k.hw?wallGap(o,a.x,a.y):Math.hypot(a.x-o.x,a.y-o.y))-o.r;}
 // The search is synchronous and returns a single candidate.
 const targetBuf=[null,null,null,null],distBuf=new Float64Array(4);
 // A stationary bow can shoot down a slope without abandoning its post.
@@ -2787,10 +2814,10 @@ function findTarget(u,rad,bOnly,skipHw,perch){
         if(!L.length)continue;
         empty=false;
         for(let q=0;q<L.length;q++){
-          const o=L[q],dy=y-o.y,r=o.r,limit=bound+r+1e-8;
+          const o=L[q],dy=o.wa?wallAcross(o,x,y):y-o.y,r=o.r,limit=bound+r+1e-8;
           if(dy>limit||dy< -limit)continue;
           const k=o.k;
-          const dx=k.hw?Math.max(Math.abs(x-o.x)-k.hw,0):x-o.x;
+          const dx=k.hw?Math.max(Math.abs(wallAlong(o,x,y))-k.hw,0):x-o.x;
           if(dx*dx+dy*dy>limit*limit)continue;
           if(o.hp<=0||o.boarded||k.pit||bOnly&&(o.side===u.side||!k.build)||skipHw&&k.hw||
              k.ship&&!bow||boat&&!k.build&&!k.ship)continue;
@@ -2943,8 +2970,7 @@ function makeWay(u,g,dir,dt){
   let blocked=false;
   queryG(bgrid,x,y,u.r+28,b=>{
     if(b.k.pit||b.hp<=0||b.k.hw&&b.side===u.side)return;
-    const w=b.k.hw||0;
-    if(Math.hypot(x-clamp(x,b.x-w,b.x+w),y-b.y)<u.r+b.r)blocked=true;
+    if((b.k.hw?wallGap(b,x,y):Math.hypot(x-b.x,y-b.y))<u.r+b.r)blocked=true;
   });
   if(!blocked){u.x=x;u.y=y;u.clearUntil=S.t+.45;}
 }
@@ -3172,7 +3198,7 @@ function pushBuildings(u){
     if(o.k.pit)return;
     if(o.k.hw){
       if(o.side===u.side)return;
-      const qx=clamp(u.x,o.x-o.k.hw,o.x+o.k.hw),dx=u.x-qx,dy=u.y-o.y,rr=u.r+o.r,d2=dx*dx+dy*dy;
+      const t=clamp(wallAlong(o,u.x,u.y),-o.k.hw,o.k.hw),dx=u.x-o.x-t*(o.wc??1),dy=u.y-o.y-t*(o.ws||0),rr=u.r+o.r,d2=dx*dx+dy*dy;
       if(d2<rr*rr){const dd=Math.sqrt(d2)||.01;const nx=d2>1e-4?dx/dd:0,ny=d2>1e-4?dy/dd:(u.side===0?1:-1);u.x+=nx*(rr-dd);u.y+=ny*(rr-dd);}
       return;
     }
@@ -3935,7 +3961,7 @@ function nearHomeHQ(g){
   return h&&h.hp>0&&Math.hypot(g.x-h.x,g.y-h.y)<HERO_AID_RADIUS;
 }
 function atAid(g){
-  return HERO.wGoal==='camp'?g.y>=PZ:nearHomeHQ(g);
+  return HERO.wGoal==='camp'?insideHome(g.x,g.y):nearHomeHQ(g);
 }
 function nearKeep(g){
   // Buildings are already in the grid used for collision checks.
@@ -4034,7 +4060,7 @@ function heroHurt(t,d){const H=HERO;d*=(t.foot?.5:.42)*(1-.05*S.shr[0]);
   if(t.hp-d>0){t.hp-=d;return;}
   t.hp=1; // keep the wounded general in the simulation
   if(H.wound)return;
-  H.wound=1;H.wT=HERO_WT;H.wGoal=t.y>=PZ?'hq':'camp';
+  H.wound=1;H.wT=HERO_WT;H.wGoal=insideHome(t.x,t.y)?'hq':'camp';
   SFX.horn();
   const dest=retreatName();
   toast(atAid(t)?TT(`深手を負った！ ${dest}で手当て中…`,`Wounded! Recovering at ${dest}…`):
@@ -4171,7 +4197,7 @@ function updGenerals(dt){
 }
 const FLANK_R=150;
 // soldiers standing right behind their own palisade or wall cannot be caught in a pincer
-function behindWall(x,y,side){if(!(marchFlags(x,y,x,y,2)&4))return false;let hit=false;queryG(bgrid,x,y,40,o=>{if(hit||o.side!==side||o.hp<=0||!o.k.hw)return;if(Math.abs(o.x-x)<=o.k.hw+10&&Math.abs(o.y-y)<26)hit=true;});return hit;}
+function behindWall(x,y,side){if(!(marchFlags(x,y,x,y,2)&4))return false;let hit=false;queryG(bgrid,x,y,40,o=>{if(hit||o.side!==side||o.hp<=0||!o.k.hw)return;if(Math.abs(wallAlong(o,x,y))<=o.k.hw+10&&Math.abs(wallAcross(o,x,y))<26)hit=true;});return hit;}
 function computeFlanks(){
   if(S.kt?.columns&&S.phase==='build'){S.flankPts=[];return;}
   // a squad is caught in a pincer when enemy squads stand on opposite sides of it (within FLANK_R)
@@ -4502,9 +4528,10 @@ function reliefAt(x,y,scale){
 function sightCell(x,y){return clamp(y/FC|0,0,FH-1)*FW+clamp(x/FC|0,0,FW-1);}
 function eyeLevel(e){return e.k.ship?1.55+.65*(e.k.tier||1):e.k.horse?2.5:HEAD_M;}
 let sightCache=null;
+function terrainStep(){return WORLD?.atlas&&W*H>110e6?64:ER*3;}
 function sightLand(){
   if(sightCache&&sightCache.map===FV&&sightCache.e===E&&sightCache.ms===MS)return sightCache;
-  const step=3*ER,nx=Math.ceil(W/step)+1,ny=Math.ceil(H/step)+1,mesh=new Float32Array(nx*ny);
+  const step=terrainStep(),nx=Math.ceil(W/step)+1,ny=Math.ceil(H/step)+1,mesh=new Float32Array(nx*ny);
   for(let y=0;y<ny;y++)for(let x=0;x<nx;x++)
     mesh[y*nx+x]=reliefAt(clamp(x*step,1,W-1),clamp(y*step,1,H-1),14*.2/.13);
   const z=new Float32Array(FW*FH),cols=Math.ceil(FW/8),tiles=cols*Math.ceil(FH/8);
@@ -4514,7 +4541,7 @@ function sightLand(){
       k=j*nx+i,u=fx-i,v=fy-j,a=mesh[k],b=mesh[k+1],c=mesh[k+nx],d=mesh[k+nx+1];
     const h=z[y*FW+x]=u>v?a+(b-a)*u+(d-b)*v:a+(c-a)*v+(d-c)*u;
     const t=(y>>3)*cols+(x>>3);
-    if(y*FC<PZ){low[t]=Math.min(low[t],h);total[t]++;}
+    if(ktWide()||y*FC<PZ){low[t]=Math.min(low[t],h);total[t]++;}
   }
   return sightCache={map:FV,e:E,ms:MS,z,cols,low,total,left:new Uint8Array(tiles),
     previous:new Uint16Array(z.length),current:new Uint16Array(z.length),owner:new Uint32Array(z.length),
@@ -4538,7 +4565,7 @@ function clearLine(z,start,dx,dy,eye,end){
 function survey(land,out,start,height,range,key){
   const {z,cols,low,left}=land,x=start%FW,y=start/FW|0,base=z[start],eye=base+height;
   const slope=range?HEAD_M*FC/range:0,r=range?VIEW_CELLS:VIEW_CELLS+1.5;
-  const yEnd=range?Math.ceil(PZ/FC):FH;
+  const yEnd=range&&!ktWide()?Math.ceil(PZ/FC):FH;
   const lastX=Math.min(FW-1,x+r)>>3,lastY=Math.min(yEnd-1,y+r)>>3;
   for(let ty=Math.max(0,y-r)>>3;ty<=lastY;ty++){
     const y0=ty*8,y1=Math.min(yEnd,y0+8),nearY=Math.max(0,y0-y,y-y1+1);
@@ -4585,7 +4612,7 @@ function surveyGroup(land,list){
 }
 function computeFog(){
   if(!FOG)return;
-  const land=sightLand(),home=Math.ceil(PZ/FC)*FW;
+  const land=sightLand(),home=ktWide()?FV.length:Math.ceil(PZ/FC)*FW;
   const {current,previous,active,fresh,owner,left,cols}=land;
   active.length=fresh.length=0;
   current.fill(0);
@@ -4621,11 +4648,15 @@ function computeFog(){
     surveyGroup(land,fresh);
   }
   }
+  if(ktWide()){
+    const l=Math.ceil(homeLeft()/FC),r=Math.floor(homeRight()/FC);
+    for(let j=Math.ceil(PZ/FC);j<Math.floor(homeEnd()/FC);j++)FV.fill(1,j*FW+l,j*FW+r);
+  }
   land.previous=current;land.current=previous;
   for(const e of S.ents)if(e.side===1&&e.k.build&&!e.seen&&visAt(e.x,e.y))e.seen=1;
   if(!S.ktSim)fogImg();
 }
-function visAt(x,y){return!FOG||y>=PZ||FV[clamp(y/FC|0,0,FH-1)*FW+clamp(x/FC|0,0,FW-1)]===1;}
+function visAt(x,y){return!FOG||insideHome(x,y)||FV[clamp(y/FC|0,0,FH-1)*FW+clamp(x/FC|0,0,FW-1)]===1;}
 /* ---------- fortification upgrades: 柵 → 砦 → 城 ---------- */
 function upgradeAt(x,y){
   let best=null,bd=26;
@@ -4847,7 +4878,7 @@ function restoreSnapshot(sn){
       }
       return u;});}}
   S.ehq=S.ents.filter(e=>e.kind==='hq'&&e.side===1);const live=S.ehq.find(e=>e.hp>0)||S.ehq[0];if(live){S.hq[1]=live;HQP[1]={x:live.x,y:live.y};
-    if(MODE==='nation'){const ys=S.ehq.map(e=>e.y);EZ=Math.min(PZ-900,Math.max(...ys)+630);EZ0=Math.max(0,Math.min(...ys)-560);}}
+    if(MODE==='nation'){const ys=S.ehq.map(e=>e.y);EZ=Math.min(PZ-(WORLD.atlas?80:900),Math.max(...ys)+630);EZ0=Math.max(0,Math.min(...ys)-560);}}
   for(const[,[e,o]]of byId)if(o.lord&&byId.has(o.lord))e.lord=byId.get(o.lord)[0];
   const saved=sn.hero,g=saved&&byId.get(saved.id)?.[0];
   if(g&&g.k.gen&&!g.side){
@@ -5720,6 +5751,13 @@ function buildPhotoBuildings(only){if(!photoOn())return;const ss=GFXI.ss;
           for(const[fx,fy,sk]of[[.32,.665,.28],[.715,.79,-.03]]){g.save();g.translate(fx*im.w,fy*im.h);g.transform(1,sk,0,1,0,0);g.globalAlpha=.85;drawMon(g,mid,0,0,im.w*.042,mc,null,null);g.restore();}}}
       ((BSPRP[kind]||(BSPRP[kind]={}))[st]||(BSPRP[kind][st]=[]))[side]={c,b:[-w/2,base-h,w/2,base]};}}}
 function stampBuilding(e,x,y){
+  if(e.k.hw&&(e.wa||ROT)){
+    ctx.save();ctx.translate(x,y);ctx.rotate((e.wa||0)+(ROT?Math.PI/2:0));
+    const ok=stampAligned(e,0,0);ctx.restore();return ok;
+  }
+  return stampAligned(e,x,y);
+}
+function stampAligned(e,x,y){
   const P=BSPRP[e.kind]&&photoOn()?BSPRP[e.kind][e.hp<e.maxhp*.5?'broken':'done']||BSPRP[e.kind].done:null,q=P&&P[e.side];
   const fh=e.k.hw?.42:1;// fences: as low as in 3D
   if(q){ctx.drawImage(q.c,x+q.b[0],y+q.b[1]*fh,q.b[2]-q.b[0],(q.b[3]-q.b[1])*fh);return true;}
@@ -5974,7 +6012,7 @@ function drawWalls(WL){
   const segs=[];
   for(let i=0;i<WL.length;i++){let n=0;const[a,pa]=WL[i];
     for(let j=0;j<WL.length;j++){if(i===j)continue;const[b,pb]=WL[j];if(a.side!==b.side)continue;const d=Math.hypot(a.x-b.x,a.y-b.y);if(d<46){n++;if(i<j)segs.push([pa.x,pa.y,pb.x,pb.y]);}}
-    if(!n)segs.push([pa.x-18,pa.y,pa.x+18,pa.y]);}
+    if(!n)segs.push([...wallScreen(a,pa,18)]);}
   const pass=(dy,col,w,dash)=>{ctx.beginPath();for(const s of segs){ctx.moveTo(s[0],s[1]+dy);ctx.lineTo(s[2],s[3]+dy);}ctx.strokeStyle=col;ctx.lineWidth=w;ctx.setLineDash(dash||[]);ctx.stroke();ctx.setLineDash([]);};
   ctx.lineCap='round';
   ctx.lineCap='butt';
@@ -5988,7 +6026,7 @@ function drawWalls(WL){
   // 多聞櫓: a long two-storey turret on top of upgraded walls
   const segs2=[];for(let i=0;i<WL.length;i++){const[a,pa]=WL[i];if(a.kind!=='wall2')continue;let n=0;
     for(let j=0;j<WL.length;j++){if(i===j)continue;const[b,pb]=WL[j];if(b.kind!=='wall2'||a.side!==b.side)continue;if(Math.hypot(a.x-b.x,a.y-b.y)<46){n++;if(i<j)segs2.push([pa.x,pa.y,pb.x,pb.y]);}}
-    if(!n)segs2.push([pa.x-16,pa.y,pa.x+16,pa.y]);}
+    if(!n)segs2.push([...wallScreen(a,pa,16)]);}
   if(segs2.length){const pass2=(dy,col,w,dash)=>{ctx.beginPath();for(const s of segs2){ctx.moveTo(s[0],s[1]+dy);ctx.lineTo(s[2],s[3]+dy);}ctx.strokeStyle=col;ctx.lineWidth=w;ctx.setLineDash(dash||[]);ctx.stroke();ctx.setLineDash([]);};
     pass2(-10.8,'#f6f2e8',6.6);pass2(-8.6,'#24232a',2.2);pass2(-8.6,'rgba(255,255,255,.08)',2.2,[.3,1]);pass2(-11.6,'#2b2a30',1.4,[1.4,3.6]);
     pass2(-15,'#34333a',4.2);pass2(-15,'rgba(255,255,255,.14)',4,[.35,.85]);pass2(-17,'#1d1c21',1.1);pass2(-13,'rgba(0,0,0,.35)',.5);}
@@ -6165,10 +6203,10 @@ function render(){
   drawTerrain(vr);
   drawTrenchVec(vr);
   const build=S.phase==='build';
-  ctx.fillStyle=build?'rgba(230,180,70,.12)':'rgba(230,180,70,.05)';ctx.fillRect(0,PZ,W,H-PZ);
+  ctx.fillStyle=build?'rgba(230,180,70,.12)':'rgba(230,180,70,.05)';ctx.fillRect(homeLeft(),PZ,homeRight()-homeLeft(),homeEnd()-PZ);
   ctx.fillStyle='rgba(60,110,230,.07)';ctx.fillRect(0,EZ0,W,EZ-EZ0);
   ctx.setLineDash([8,6]);ctx.lineWidth=1.2/Math.min(1,cam.z);
-  ctx.strokeStyle='rgba(255,215,120,.7)';ctx.beginPath();ctx.moveTo(0,PZ);ctx.lineTo(W,PZ);ctx.stroke();
+  ctx.strokeStyle='rgba(255,215,120,.7)';ctx.beginPath();ctx.rect(homeLeft(),PZ,homeRight()-homeLeft(),homeEnd()-PZ);ctx.stroke();
   ctx.strokeStyle='rgba(140,175,255,.6)';ctx.beginPath();ctx.moveTo(0,EZ);ctx.lineTo(W,EZ);if(EZ0>0){ctx.moveTo(0,EZ0);ctx.lineTo(W,EZ0);}ctx.stroke();
   ctx.setLineDash([]);
   if(mode==='place'&&(sel==='tower'||sel==='fence'||sel==='pit')&&!build){
@@ -6210,7 +6248,7 @@ function render(){
   ctx.font=`700 ${fs}px "Zen Kaku Gothic New",sans-serif`;ctx.textAlign='left';
   const lab=(txt,wx,wy,col)=>{const[a,b]=upr(wx,wy);ctx.fillStyle='rgba(0,0,0,.45)';ctx.fillText(txt,a+1,b+1);ctx.fillStyle=col;ctx.fillText(txt,a,b);};
   if(ROT){lab(TT('自陣','Your camp'),PZ<vr[3]?Math.max(vr[0]+30,6):6,PZ+4,'rgba(225,235,255,.92)');if(!S.kt)lab(TT('敵陣','Enemy camp'),Math.max(vr[0]+30,6),EZ-4,'rgba(255,225,215,.92)');}
-  else{const lx=Math.max(6,vr[0]+50);lab(TT('自陣 ─ ここに兵を出す','Your camp — deploy troops here'),lx,PZ+fs+2,'rgba(225,235,255,.92)');if(S.kt&&S.phase==='battle'&&campFoe()){lab(TT('敵が自陣にいる間はここから','While the enemy is in your camp, troops enter here'),lx,H-KT_REAR+fs+2,'rgba(255,240,190,.95)');ctx.strokeStyle='rgba(255,240,190,.6)';ctx.setLineDash([8,6]);ctx.beginPath();const[l0,l1]=upr(vr[0],H-KT_REAR),[r0,r1]=upr(vr[2],H-KT_REAR);ctx.moveTo(l0,l1);ctx.lineTo(r0,r1);ctx.stroke();ctx.setLineDash([]);}if(!S.kt)lab(TT('敵陣','Enemy camp'),lx,EZ-6,'rgba(255,225,215,.92)');}
+  else{const lx=Math.max(homeLeft()+6,vr[0]+50);lab(TT('自陣 ─ ここに兵を出す','Your camp — deploy troops here'),lx,PZ+fs+2,'rgba(225,235,255,.92)');if(S.kt&&S.phase==='battle'&&campFoe()){lab(TT('敵が自陣にいる間はここから','While the enemy is in your camp, troops enter here'),lx,homeEnd()-KT_REAR+fs+2,'rgba(255,240,190,.95)');ctx.strokeStyle='rgba(255,240,190,.6)';ctx.setLineDash([8,6]);ctx.beginPath();const[l0,l1]=upr(vr[0],homeEnd()-KT_REAR),[r0,r1]=upr(vr[2],homeEnd()-KT_REAR);ctx.moveTo(l0,l1);ctx.lineTo(r0,r1);ctx.stroke();ctx.setLineDash([]);}if(!S.kt)lab(TT('敵陣','Enemy camp'),lx,EZ-6,'rgba(255,225,215,.92)');}
   for(const f of S.forts)if(inV(f.x,f.y,80)){const[a,b]=upr(f.x,f.y);drawFort({...f,x:a,y:b});}
   const strategic=cam.z<.42,detail=q>=1.6&&!strategic;
   if(!strategic)for(const m of S.marks){
@@ -7884,7 +7922,7 @@ function drawMap(m,ground){
     else gl.drawArrays(gl.TRIANGLES,first,count);
     count=0;
   }
-  const coarse=ground&&!HERO.on&&m.wide&&S.ents.length>=2000&&cam.z<1;
+  const coarse=ground&&!HERO.on&&((m.wide&&S.ents.length>=2000&&cam.z<1)||(WORLD.atlas&&cam.z<.28));
   if(!coarse&&!HERO.on&&m.ranges.length<5)count=ground?m.idx:m.n;
   else for(const t of coarse?m.wide:m.ranges){
     if(!tileVisible(t)){flush();continue;}
@@ -7970,7 +8008,7 @@ function terrainMesh(){
   both.set(idx);both.set(coarse.idx,idx.length);
   for(const t of coarse.ranges)t.start+=idx.length;
   MESH.terrain=upIndexed(f,both);MESH.terrain.idx=idx.length;MESH.terrain.ranges=ranges;MESH.terrain.wide=coarse.ranges;}
-function cutGround(e,BM,HX,HZ){const S=BLDFIT[e.kind],hx=HX||BM.size[0]*S/2,hz=HZ||BM.size[2]*S/2,yaw=BYAW(e.side)+(BLDTURN[e.kind]||0),c=Math.cos(yaw),s=Math.sin(yaw),X=toX(e.x),Z=toZ(e.y);
+function cutGround(e,BM,HX,HZ){const S=BLDFIT[e.kind],hx=HX||BM.size[0]*S/2,hz=HZ||BM.size[2]*S/2,yaw=(BYAW(e.side)-(e.wa||0))+(BLDTURN[e.kind]||0),c=Math.cos(yaw),s=Math.sin(yaw),X=toX(e.x),Z=toZ(e.y);
   let bot=1e9;for(let i=-4;i<=4;i++)for(let j=-4;j<=4;j++){const lx=hx*i/4,lz=hz*j/4,h=heightPx(toPX(X+lx*c+lz*s),toPY(Z-lx*s+lz*c));if(h<bot)bot=h;}
   const R=Math.hypot(hx,hz)+12,i0=Math.max(0,Math.floor((toPX(X-R)-HX0)/HGS)),i1=Math.min(HGW-1,Math.ceil((toPX(X+R)-HX0)/HGS)),j0=Math.max(0,Math.floor((toPY(Z-R)-HY0)/HGS)),j1=Math.min(HGH-1,Math.ceil((toPY(Z+R)-HY0)/HGS));
   let ch=0;for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){const k=j*HGW+i,dx=toX(HX0+i*HGS)-X,dz=toZ(HY0+j*HGS)-Z,lx=dx*c-dz*s,lz=dx*s+dz*c,
@@ -7979,8 +8017,8 @@ function cutGround(e,BM,HX,HZ){const S=BLDFIT[e.kind],hx=HX||BM.size[0]*S/2,hz=H
   if(ch){GCUTS.push(e.id);patchLand(i0,i1,j0,j1);}return bot;}
 function buildWorld(){
   HS=(MODE==='local'?8:MODE==='region'?11:14)*KSR;// hills keep their shape on the wider field
-  HGS=MODE==='nation'?ER*3:MODE==='region'?ER*2:ER;
-  const mx=Math.round(Math.max(W,H)*.25/HGS)*HGS,my=mx;HX0=-mx;HY0=-my;// beyond the map: flat ground that fades to the 2D game's dark surround (nothing made up)
+  HGS=MODE==='nation'?terrainStep():MODE==='region'?ER*2:ER;
+  const mx=Math.round(Math.min(WORLD.atlas?900:Infinity,Math.max(W,H)*.25)/HGS)*HGS,my=mx;HX0=-mx;HY0=-my;// beyond the map: flat ground that fades to the 2D game's dark surround (nothing made up)
   HGW=Math.round((W+2*mx)/HGS)+1;HGH=Math.round((H+2*my)/HGS)+1;
   columnLow=0;columnHigh=0;
   HG=new Float32Array(HGW*HGH);HBASE=new Float32Array(HGW*HGH);HWF=new Float32Array(HGW*HGH);
@@ -7997,6 +8035,7 @@ function buildWorld(){
   const wv=[];
   const wet=mapRanges(HBASE,()=>wv.length/4,a=>{const b=a+1,c=a+HGW,d=c+1;if(HWF[a]+HWF[b]+HWF[c]+HWF[d]<=.02)return;
     for(const q of[a,c,d,a,d,b]){const qi=q%HGW,qj=q/HGW|0;wv.push(toX(HX0+qi*HGS),HBASE[q]-.45,toZ(HY0+qj*HGS),clamp(HWF[q]*3,0,1));}});
+  if(MESH.water?.buf){gl.deleteVertexArray(MESH.water.vao);gl.deleteBuffer(MESH.water.buf);}
   MESH.water=upWater(new Float32Array(wv));MESH.water.ranges=wet;
   // the painted map as a texture
   if(OVT)gl.deleteTexture(OVT);if(WORLD.atlas){OVT=mkTex(OV);}else{const c=document.createElement('canvas');c.width=OV.width*2;c.height=OV.height*2;const q=c.getContext('2d');q.filter='blur(2px)';q.imageSmoothingQuality='high';q.drawImage(OV,0,0,c.width,c.height);OVT=mkTex(c);}gl.bindTexture(gl.TEXTURE_2D,OVT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
@@ -8023,7 +8062,7 @@ function geo(key,fn){return MESH[key]||(MESH[key]=upMesh(fn()));}
 function geoD(key,d,fn){const k=key+'@'+d;if(!MESH[k]){const o=DETAIL;DETAIL=d;MESH[k]=skinInst(upMesh(fn()));DETAIL=o;}return MESH[k];}
 /* ---------- water program ---------- */
 let WPROG=null;
-function upWater(f){const m={vao:gl.createVertexArray(),n:f.length/4};gl.bindVertexArray(m.vao);const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,f,gl.STATIC_DRAW);
+function upWater(f){const m={vao:gl.createVertexArray(),n:f.length/4};gl.bindVertexArray(m.vao);const b=m.buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,f,gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,16,0);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,1,gl.FLOAT,false,16,12);gl.bindVertexArray(null);return m;}
 function waterProg(){const h=`#version 300 es
 precision highp float;
@@ -8162,7 +8201,7 @@ function wallPieces(list){// walls join every neighbouring wall of the same side
   const out=[],deg=list.map(()=>0);
   for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){const a=list[i],b=list[j];if(a.side!==b.side)continue;
     if(Math.hypot(a.x-b.x,a.y-b.y)<46){deg[i]++;deg[j]++;out.push([a,b]);}}
-  list.forEach((a,i)=>{if(!deg[i])out.push([{x:a.x-18,y:a.y,kind:a.kind,side:a.side},{x:a.x+18,y:a.y,kind:a.kind,side:a.side}]);});
+  list.forEach((a,i)=>{if(!deg[i])out.push([-18,18].map(t=>({x:a.x+t*(a.wc??1),y:a.y+t*(a.ws||0),kind:a.kind,side:a.side})));});
   return out;}
 let TRV=-1,TRM=null;
 // the moat: a ground-hugging channel - water sunk between raised earth banks. Linked points make one continuous
@@ -8475,17 +8514,17 @@ function drawRigid(p){
       const dmg=e.hp<e.maxhp*.5,s=BSCALE[e.kind]||1;gl.uniform4f(p.u.uTint,.08,.06,.05,dmg?.25:0);
       const BM=BLDM&&BLDFIT[e.kind]&&BLDM[e.kind];// the plain fence stays the simple built-in one
       if(BM){if(!temporary&&PLINTH[e.kind]&&e._cutHG!==HG){e._cutHG=HG;e._cutY=cutGround(e,BM);}const YB=!temporary&&PLINTH[e.kind]?e._cutY-.05:Y-.3;
-        const far=BM.lods.length>1&&(temporary||(X-VIEW.eye[0])**2+(Z-VIEW.eye[2])**2>FAR2),sz=BM.size,M=e.kind==='fence'?trsS(_M,X,Y-.1,Z,BYAW(e.side),36*KS/sz[0],1.4/sz[1],.45/sz[2],dmg?.03:0,dmg?.04:0)
-          :trsS(_M,X,YB,Z,BYAW(e.side)+(BLDTURN[e.kind]||0),BLDFIT[e.kind],BLDFIT[e.kind],BLDFIT[e.kind],dmg?.03:0,dmg?.04:0);
+        const far=BM.lods.length>1&&(temporary||(X-VIEW.eye[0])**2+(Z-VIEW.eye[2])**2>FAR2),sz=BM.size,M=e.kind==='fence'?trsS(_M,X,Y-.1,Z,(BYAW(e.side)-(e.wa||0)),36*KS/sz[0],1.4/sz[1],.45/sz[2],dmg?.03:0,dmg?.04:0)
+          :trsS(_M,X,YB,Z,(BYAW(e.side)-(e.wa||0))+(BLDTURN[e.kind]||0),BLDFIT[e.kind],BLDFIT[e.kind],BLDFIT[e.kind],dmg?.03:0,dmg?.04:0);
         drawTex(p,BM.lods[far?1:0],M,far?null:BM.tex);gl.uniform4f(p.u.uTint,0,0,0,0);
         if(temporary)continue;
-        if(!BLDS.has(e.id))BLDS.set(e.id,{m:BM.lods[0],tex:BM.tex,s:e.kind==='fence'?1:BLDFIT[e.kind],sv:e.kind==='fence'?[36*KS/sz[0],1.4/sz[1],.45/sz[2]]:null,X,Y:e.kind==='fence'?Y-.3:YB,Z,yaw:BYAW(e.side)+(BLDTURN[e.kind]||0)});
+        if(!BLDS.has(e.id))BLDS.set(e.id,{m:BM.lods[0],tex:BM.tex,s:e.kind==='fence'?1:BLDFIT[e.kind],sv:e.kind==='fence'?[36*KS/sz[0],1.4/sz[1],.45/sz[2]]:null,X,Y:e.kind==='fence'?Y-.3:YB,Z,yaw:(BYAW(e.side)-(e.wa||0))+(BLDTURN[e.kind]||0)});
         if(dmg&&Math.random()<.04)FXL.push({ty:'smoke',X:X+(Math.random()-.5)*3,Y:Y+3,Z:Z+(Math.random()-.5)*3,vy:1,life:3,max:3,s:1.5});continue;}
       const m=bMesh(e);if(!m)continue;let YK=Y;if(!temporary&&(e.kind==='keep2'||e.kind==='keep')){if(e._cutHG!==HG){e._cutHG=HG;e._cutY=cutGround(e,null,(e.kind==='keep'?6.3:15.5)*s,(e.kind==='keep'?5.3:12.5)*s);}YK=e._cutY-.05;}// the great castle: ground cut level too
-      drawM(p,m,M4.trs(_M,X,YK-(e.kind==='dock'?.4:0),Z,BYAW(e.side),dmg?.03:0,dmg?.04:0,s));
+      drawM(p,m,M4.trs(_M,X,YK-(e.kind==='dock'?.4:0),Z,(BYAW(e.side)-(e.wa||0)),dmg?.03:0,dmg?.04:0,s));
       if(temporary)continue;
       if(dmg&&Math.random()<.04)FXL.push({ty:'smoke',X:X+(Math.random()-.5)*3,Y:Y+3,Z:Z+(Math.random()-.5)*3,vy:1,life:3,max:3,s:1.5});
-      if(!BLDS.has(e.id))BLDS.set(e.id,{m,s,X,Y,Z,yaw:BYAW(e.side)});}
+      if(!BLDS.has(e.id))BLDS.set(e.id,{m,s,X,Y,Z,yaw:(BYAW(e.side)-(e.wa||0))});}
     else if(e.k.ship){if(!seenE(e))continue;const X=toX(e.x),Z=toZ(e.y),Y=waterY(e.x,e.y)+Math.sin(t*1.3+e.id)*.12;if(!onScreen(X,Y+3,Z,14))continue;
       const m=geo('ship'+(e.k.tier||1)+'_'+e.side,()=>buildShip(e.k.tier||1,e.side));
       drawM(p,m,M4.trs(_M,X,Y-.4,Z,Math.atan2(Math.cos(e.ang),Math.sin(e.ang)),Math.sin(t*.9+e.id)*.02,Math.sin(t*1.1+e.id*2)*.035,1));
@@ -8661,6 +8700,7 @@ const regalia={};
 function lordMesh(g){const m=uploadSkin(g);m.lac=[0,0,0];return m;}
 const trailAnchor=[];
 function lordOutfit(g,ride){
+  if(ride)g=g.slice();
   let edge=null;
   for(let i=0;i<g.length;i+=15){
     const code=g[i+14]|0,b=(code>>10)>=128?code%32:(code>>5)%32;
@@ -8686,16 +8726,27 @@ function lordOutfit(g,ride){
       const x=(tri[0]+tri[15]+tri[30])/3-.012,y=(tri[1]+tri[16]+tri[31])/3,z=(tri[2]+tri[17]+tri[32])/3;
       if(y>2.414||z>.339||Math.abs(x)>.109||z<.106||tri[2]>.358||tri[17]>.358||tri[32]>.358)continue;
     }
+    if(ride&&n>=2){
+      // Recess the face into the bowl, preserving the expression and UVs.
+      for(let j=0;j<45;j+=15){
+        tri[j]=.012+.96*(tri[j]-.012);
+        tri[j+2]=.195+.94*(tri[j+2]-.195)-.005;
+      }
+    }
     if(ride){
       const start=body.length;
       body.push(...tri);
       // Tuck the previous pauldrons inside the new sleeves without changing the shared rider.
       for(let k=start;k<body.length;k+=15){
         const x=body[k],y=body[k+1],z=body[k+2];
+        if(Math.abs(x)>.17&&y>1.85&&y<2.26&&z<.27){
+          body[k+6]*=.41;body[k+7]*=.68;body[k+8]*=.87;
+          if(Math.abs(x)>.336)body[k]=Math.sign(x)*(.336+.12*(Math.abs(x)-.336));
+        }
         if(Math.abs(x)>.185&&y>1.986&&y<2.26&&z<.247){
           const d=clamp((y-1.986)/.083,0,1)*clamp((Math.abs(x)-.185)/.061,0,1);
-          body[k]-=Math.sign(x)*.052*d;
-          body[k+1]-=.04*d;
+          body[k]-=Math.sign(x)*(.067+Math.max(0,Math.abs(x)-.29)*.65)*d;
+          body[k+1]-=.054*d;
         }
       }
       if(n>=2){
@@ -8719,17 +8770,17 @@ function lordOutfit(g,ride){
   function quad(a,b,c,d,dir){face(body,a,b,c,dir);face(body,a,c,d,dir);}
   const front=[0,0,1],back=[0,0,-1],top=[0,1,0];
   // Paired forged kuwagata for the ivory jinbaori. The crest is two-sided.
-  const leaf=[[.004,.039,2.487,.369],[.031,.073,2.534,.361],[.050,.111,2.598,.343],
-    [.072,.14,2.653,.322],[.108,.165,2.708,.30],[.158,.192,2.756,.272],[.215,.217,2.79,.247]];
+  const leaf=[[.004,.032,2.482,.371],[.024,.069,2.526,.359],[.044,.098,2.571,.335],
+    [.066,.129,2.616,.308],[.099,.155,2.662,.28],[.143,.18,2.702,.256],[.203,.206,2.738,.233]];
   for(const sign of [-1,1]){
     const tip=(i,k,reverse,tint)=>{
       const [l,r,y,z]=leaf[i],x=l+(r-l)*[0,.12,.56,.9,1][k];
-      return pt(local([.012+sign*x,y,z+(reverse?-.006:k===2?.014:0)]),bone(neck),tint);
+      return pt(local([.012+sign*x,y,z+(reverse?-.006:k===2?.012:k===1||k===3?.003:0)]),bone(neck),tint);
     };
     for(let i=0;i<6;i++){
       const colors=[brass,gold,light,gold,brass];
       for(let k=0;k<4;k++)quad(tip(i,k,0,colors[k]),tip(i+1,k,0,colors[k]),tip(i+1,k+1,0,colors[k+1]),tip(i,k+1,0,colors[k+1]),front);
-      quad(tip(i,0,1,brass),tip(i+1,0,1,gold),tip(i+1,4,1,light),tip(i,4,1,gold),back);
+      quad(tip(i,0,1,brass),tip(i+1,0,1,brass),tip(i+1,4,1,gold),tip(i,4,1,gold),back);
       for(const k of [0,4])quad(tip(i,k,1,brass),tip(i+1,k,1,brass),tip(i+1,k,0,gold),tip(i,k,0,gold),[sign*(k?1:-1),0,0]);
     }
   }
@@ -8797,7 +8848,7 @@ function lordOutfit(g,ride){
       [[1.363,.072,.234,-.45,c],[1.37,.085,.246,-.223,c],[1.258,.104,.217,-.013,c],[.956,.112,.191,-.005,waistBlend],[.806,.126,.189,.003,hip],[.492,.162,.255,-.021,hip],[.474,.163,.256,-.021,hip]];
     function lp(i,j,col){
       const [y,l,r,z,b]=lapel[i],a=[0,.09,.25,.9,1][j];
-      return pt([sign*(l+(r-l)*a),y-(i<3?.068*a*a*a:0),z+(i>1?-.085*a*a+.018*Math.sin(a*Math.PI):0)],b,col);
+      return pt([sign*(l+(r-l)*a),y-(i<3?.079*a*a+.009*a:0),z+(i>1?-.085*a*a+.018*Math.sin(a*Math.PI):0)],b,col);
     }
     for(let i=0;i<6;i++)for(let j=0;j<4;j++){
       const col=i===5?gold:[gold,ink,pearl,damask][j];
@@ -8805,9 +8856,15 @@ function lordOutfit(g,ride){
       if(j===2&&i<5){b.c=e.c=ivory;if(i===1)a.c=b.c=damask;}
       if(j===0&&i<5){a.c=d.c=brass;b.c=e.c=light;}
       if(i===1){
-        const arc=(p,q)=>pt([.5*(p.p[0]+q.p[0]),.5*(p.p[1]+q.p[1])+.034,.5*(p.p[2]+q.p[2])+.031],p.b,col);
-        const l=arc(a,d),r=arc(b,e);
-        quad(a,b,r,l,top);quad(l,r,e,d,front);
+        const arc=(p,q,t)=>{
+          const v=V.lerp(p.p,q.p,t);
+          v[1]+=.029*Math.sin(t*Math.PI);v[2]+=.017*Math.sin(t*Math.PI);
+          return pt(v,p.b,p.c);
+        };
+        for(let j=0;j<5;j++){
+          const t=j/5,u=(j+1)/5;
+          quad(arc(a,d,t),arc(b,e,t),arc(b,e,u),arc(a,d,u),j<3?top:front);
+        }
       }else quad(a,b,e,d,i<2?top:front);
     }
     // A paired gilt fastening sits on the existing lapel surface.
@@ -8823,7 +8880,7 @@ function lordOutfit(g,ride){
     }
     const collarPoint=(i,t,col)=>{
       const p=lp(i,0,col).p;
-      return pt([p[0]+sign*t*(i===2?.018:.055),p[1]+t*[.063,.102,.003][i],p[2]+t*[.008,.018,.028][i]],c,col);
+      return pt([p[0]+sign*t*(i===2?.014:.038),p[1]+t*[.032,.045,.003][i],p[2]+t*[.008,.018,.028][i]],c,col);
     };
     for(let i=0;i<2;i++)for(const [l,h,col] of [[0,.91,ivory],[.91,1,ink]]){
       const a=collarPoint(i,l,col),b=collarPoint(i+1,l,col),d=collarPoint(i+1,h,col),e=collarPoint(i,h,col);
@@ -8919,8 +8976,8 @@ function lordOutfit(g,ride){
   }
   // Ribbed lacquer bowl. Alternate the highlight along each panel seam.
   const bowl=[
-    [2.413,.119,.143,-.18,dark],[2.427,.121,.145,.08,blue],
-    [2.499,.103,.122,.64,[.145,.15,.17]],[2.545,.063,.075,1.6,blue],
+    [2.402,.129,.15,-.13,dark],[2.439,.133,.157,.07,blue],
+    [2.501,.118,.136,.53,[.115,.115,.13]],[2.543,.076,.086,1.28,blue],
     [2.557,.024,.029,3,brass],[2.562,0,0,5,gold]];
   function dome(i,j){
     const [y,rx,rz,slope,col]=bowl[i],a=TAU*j/16,x=Math.sin(a),z=Math.cos(a);
@@ -8931,17 +8988,17 @@ function lordOutfit(g,ride){
     if(i===4)body.push(...a,...b,...d);else surface(body,a,b,d,e);
   }
   // The visor curves up over the eyes. A rolled gold lip catches the light.
-  const rim=[[.12,.141,2.431,blue],[.147,.198,2.413,plum],[.149,.199,2.409,gold],[.149,.198,2.405,brass],[.11,.133,2.407,dark]];
+  const rim=[[.13,.154,2.443,blue],[.148,.190,2.435,[.20,.038,.024]],[.15,.196,2.431,gold],[.15,.195,2.428,brass],[.12,.129,2.417,dark]];
   function brim(i,j){
-    const [rx,rz,y,col]=rim[i],a=(j-4)*.364,x=Math.sin(a),z=Math.cos(a);
-    return enamel(local([.012+x*rx,y-.017*x*x,.207+z*rz]),[x,[2,.6,.23,-.33,-1][i],z],nb,V.sc(col,.82));
+    const [rx,rz,y,col]=rim[i],a=(j-8)*.178,x=Math.sin(a),z=Math.cos(a);
+    return enamel(local([.012+x*rx,y-.038*x*x,.207+z*rz]),[x,[2,.65,.23,-.33,-1][i],z],nb,V.sc(col,.85));
   }
-  for(let j=0;j<8;j++)for(let i=0;i<4;i++)surface(body,brim(i,j),brim(i,j+1),brim(i+1,j+1),brim(i+1,j));
+  for(let j=0;j<16;j++)for(let i=0;i<4;i++)surface(body,brim(i,j),brim(i,j+1),brim(i+1,j+1),brim(i+1,j));
   // Segmented neck guard, open around the cheeks.
   function guard(i,j,bead,u=0){
-    const t=Math.min(1,i/3),a=1.056+(TAU-2.112)*j/12,x=Math.sin(a),z=Math.cos(a);
-    const rx=.121+.043*t+.019*t*t,rz=.145+.068*t;
-    const p=local([.012+x*rx,2.420-.146*t+.015*z*t-(bead?.005:0),.207+z*rz]);
+    const t=Math.min(1,i/3),a=.89+(TAU-1.78)*j/12,x=Math.sin(a),z=Math.cos(a);
+    const rx=.129+.031*t+.017*t*t,rz=.152+.058*t;
+    const p=local([.012+x*rx,2.421-.142*t+.031*z*t-(bead?.005:0),.207+z*rz]);
     const n=[x,.57,z];
     if(bead)return enamel(p,n,nb,bead===1?gold:brass);
     return laced(p,n,nb,u,t*.854,.99);
@@ -8974,18 +9031,50 @@ function lordOutfit(g,ride){
   // Upturned fukigaeshi. The outside edge curls forward and exposes a dark
   // reverse with an inset red binding. Flared corners clear the cheek pieces.
   for(const sign of [-1,1]){
-    const plate=[[.103,2.354,.263],[.156,2.347,.267],[.186,2.371,.281],
-                 [.205,2.439,.306],[.17,2.445,.299],[.122,2.422,.286]];
+    const plate=[[.096,2.354,.279],[.147,2.352,.266],[.173,2.373,.272],
+                 [.184,2.428,.298],[.153,2.436,.304],[.113,2.423,.303]];
     function flap(i,r,col,h=0){
-      const a=V.lerp([.149,2.395,.288],plate[i%6],r);
+      const a=V.lerp([.14,2.394,.292],plate[i%6],r);
       return pt(local([.012+sign*a[0],a[1],a[2]+h]),nb,col);
     }
     for(let j=0;j<6;j++){
       for(const [a,b,col,col2] of [[1,.89,brass,light],[.89,.79,red,wine],[.79,.4,blue,dark]])
         quad(flap(j,a,col),flap(j+1,a,col),flap(j+1,b,col2),flap(j,b,col2),front);
       face(body,flap(j,.4,gold,.001),flap(j+1,.4,brass,.001),flap(j,0,light,.012),front);
-      face(body,flap(j,1,brass,-.004),flap(j+1,1,brass,-.004),flap(j,0,dark,-.009),back);
+      face(body,flap(j,1,blue,-.004),flap(j+1,1,blue,-.004),flap(j,0,dark,-.009),back);
       quad(flap(j,1,gold),flap(j+1,1,gold),flap(j+1,1,brass,-.004),flap(j,1,brass,-.004),[sign,1,0]);
+    }
+  }
+  // The cheek lining connects the turned edge of the helmet to the neck
+  // guard. Fine ties travel with the skull instead of the chest.
+  for(const sign of [-1,1]){
+    const point=(x,y,z,col)=>pt(local([.012+x*sign,y,z]),nb,col);
+    const rim=[[.114,2.41,.301],[.121,2.36,.296],[.132,2.31,.316],[.139,2.287,.333]];
+    const cheek=[[.059,2.41,.265],[.056,2.36,.259],[.043,2.305,.261],[.021,2.277,.276]];
+    for(let j=0;j<3;j++){
+      const edge=(i,t,col)=>point(...V.lerp(cheek[i],rim[i],t),col);
+      for(const [l,r,col,other] of [[0,.31,ink,dark],[.31,.87,dark,blue],[.87,.95,brass,gold],[.95,1,dark,ink]]){
+        quad(edge(j,l,col),edge(j,r,other),edge(j+1,r,other),edge(j+1,l,col),front);
+      }
+    }
+    // Close the liner behind the chin, including oblique sight lines.
+    const inner=(i,k)=>{const [x,y,z]=cheek[i];return point(x*k,y,z-.045*(1-k),dark);};
+    for(let i=0;i<3;i++)quad(inner(i,0),inner(i,1),inner(i+1,1),inner(i+1,0),front);
+    const ties=[[.077,2.402,.281],[.068,2.353,.276],[.059,2.315,.272],[.039,2.282,.283],[0,2.261,.294]];
+    const tie=(i,t,col)=>{
+      const [x,y,z]=ties[i],a=i*.32;
+      return point(x+t*.005*Math.cos(a),y-t*.005*Math.sin(a),z+(t===0?.004:0),col);
+    };
+    for(let j=0;j<4;j++){
+      quad(tie(j,-1,wine),tie(j,0,red),tie(j+1,0,red),tie(j+1,-1,wine),front);
+      quad(tie(j,0,red),tie(j,1,wine),tie(j+1,1,wine),tie(j+1,0,silk),front);
+    }
+  }
+  for(let j=0;j<32;j++){
+    const bead=(i,y,r,col)=>{const a=i*TAU/32,x=Math.sin(a),z=Math.cos(a);
+      return enamel(local([.012+x*.134*r,y,.207+z*.158*r]),[x,.1,z],nb,col,.35);};
+    for(const [y,h,r,col] of [[2.407,.011,1,dark],[2.418,.003,1.008,brass],[2.421,.013,1,blue],[2.434,.003,1.008,gold]]){
+      surface(body,bead(j,y,r,col),bead(j+1,y,r,col),bead(j+1,y+h,r,col),bead(j,y+h,r,col));
     }
   }
   // Stepped lames catch light at the overlap, with a dark rolled underside.
@@ -9013,23 +9102,23 @@ function lordOutfit(g,ride){
   for(const sign of [-1,1]){
     const upper=ride?(sign<0?3:6):(sign<0?7:4);
     const rows=ride?
-      [[.205,2.237,.087,.117],[.279,2.202,.083,.139],[.334,2.142,.078,.153],[.381,2.072,.076,.156],[.414,1.989,.074,.156]]:
-      [[.195,1.311,-.234,.127],[.247,1.284,-.222,.143],[.29,1.233,-.22,.154],[.329,1.17,-.216,.16],[.361,1.095,-.206,.158]];
+      [[.183,2.245,.108,.126],[.267,2.218,.112,.152],[.327,2.16,.112,.164],[.362,2.078,.115,.175],[.387,1.992,.118,.176]]:
+      [[.182,1.313,-.238,.125],[.245,1.287,-.225,.141],[.292,1.229,-.219,.154],[.317,1.16,-.211,.159],[.341,1.083,-.201,.154]];
     function sleeve(i,j,trim){
-      const [x,y,z,w]=rows[i],r=j*.5-1,curve=r*r,b=blend(chest,upper,[.83,.46,.19,.06,.01][i]);
-      const p=[sign*(x-.046*curve),y-.027*curve,z+w*r],n=[sign*(.46+.15*i),1-.18*i,r*.84];
+      const [x,y,z,w]=rows[i],r=j*.25-1,curve=r*r,b=blend(chest,upper,[.9,.63,.36,.17,.07][i]);
+      const p=[sign*(x-(.051+.005*i)*curve),y-(.05-.006*i)*curve,z+w*r],n=[sign*[.24,.56,.87,.95,.97][i],[.97,.81,.51,.32,.23][i],r*.87];
       if(trim){
         if(trim===2){p[0]+=sign*.003;p[1]-=.008;}
         return enamel(p,n,b,trim===1?gold:brass);
       }
-      return laced(p,n,b,j/4,i*.25,1.09-.14*curve);
+      return laced(p,n,b,j/8,i*.25,1.06-.17*curve);
     }
-    for(let j=0;j<4;j++){
+    for(let j=0;j<8;j++){
       for(let i=0;i<4;i++)surface(panel,sleeve(i,j),sleeve(i,j+1),sleeve(i+1,j+1),sleeve(i+1,j));
       for(let i=1;i<=3;i++)overlap(sleeve(i,j,1),sleeve(i,j+1,1));
       surface(body,sleeve(4,j,1),sleeve(4,j+1,1),sleeve(4,j+1,2),sleeve(4,j,2));
     }
-    for(const j of [0,4]){
+    for(const j of [0,8]){
       function edge(i,h){
         const a=sleeve(i,j,1);a[2]+=(j===0?-1:1)*.002;
         if(h){a[0]-=.017*sign;a[1]-=.009;a.splice(6,3,...wine);}
@@ -10262,9 +10351,9 @@ function drawFx(){let i=0;const A=FXA,lim=A.length/10-12;
       return;
     }
     for(let s=0;s<seg&&i<lim;s++){const a0=s/seg*TAU,a1=(s+1)/seg*TAU,P=(a,rr)=>gp(X+Math.sin(a)*rr,Z+Math.cos(a)*rr,.09);i=fxQuad(A,i,P(a0,r-w),P(a1,r-w),P(a1,r+w),P(a0,r+w),c,SOLID);}};
-  const band=(y0,y1,c)=>{const st=Math.max(3,Math.min(W,H)*KS/24),X0=toX(0),X1=toX(W),Z0=toZ(y0),Z1=toZ(y1);for(let x=X0;x<X1&&i<lim;x+=st)for(let z=Z0;z<Z1&&i<lim;z+=st)i=fxQuad(A,i,gp(x,z,.1),gp(x+st,z,.1),gp(x+st,z+st,.1),gp(x,z+st,.1),c,SOLID);};
+  const band=(y0,y1,c)=>{const st=Math.max(3,Math.min(ktWide()?2500:W,H)*KS/24),X0=toX(homeLeft()),X1=toX(homeRight()),Z0=toZ(y0),Z1=toZ(y1);for(let x=X0;x<X1&&i<lim;x+=st)for(let z=Z0;z<Z1&&i<lim;z+=st)i=fxQuad(A,i,gp(x,z,.1),gp(x+st,z,.1),gp(x+st,z+st,.1),gp(x,z+st,.1),c,SOLID);};
   const ac=hexC(allyCloth()),ec=hexC(enemyGrey()),vc=hexC(VETC);
-  if(S.phase==='build'||mode==='place'&&!K[sel]?.build)band(PZ,H,[...hexC('#e6b446'),S.phase==='build'?.12:.06]);
+  if(S.phase==='build'||mode==='place'&&!K[sel]?.build)band(PZ,homeEnd(),[...hexC('#e6b446'),S.phase==='build'?.12:.06]);
   if(mode==='place'&&(sel==='tower'||sel==='fence'||sel==='pit')&&S.phase!=='build')for(const e of S.ents)if(e.side===0&&!e.k.build&&e.y<PZ&&e.y>EZ-BUILD_R)disc(toX(e.x),toZ(e.y),BUILD_R*.6*KS,[.35,.55,1,.12]);
   for(const u of PUP.values()){if(!u.vis||!u.alive||u.sprite||i>=lim)continue;const c=u.side?ec:u.vet?vc:ac;if(u.dot){
       const h=u.HW?1.56:1.03,r=Math.max(h,(denseView?(HERO.on?1.8:2.4):3.6)*u.viewDepth/(sh*VIEW.prj[5]));
@@ -10341,7 +10430,11 @@ function ownFx(dt){for(const u of PUP.values()){if(!u.vis||!u.alive||u.sprite)co
 function overlay(){ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.height);if(!S)return;
   const sc=(x,y,l=0)=>toScreen3(x,y,l);ctx.setTransform(dpr,0,0,dpr,0,0);
   // zone borders along the ground
-  const line=(y,col)=>{ctx.beginPath();let on=false;for(let x=0;x<=W;x+=W/40){const p=sc(x,y,.1);if(p[0]<-9000){on=false;continue;}on?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]);on=true;}ctx.strokeStyle=col;ctx.lineWidth=1.4;ctx.setLineDash([8,6]);ctx.stroke();ctx.setLineDash([]);};
+  const line=(y,col)=>{ctx.beginPath();let on=false;
+    const camp=y===PZ&&ktWide(),l=camp?homeLeft():0,r=camp?homeRight():W;
+    for(let j=0;j<=(camp?160:40);j++){
+      const t=j/40,x=l+(r-l)*clamp(Math.min(t,3-t),0,1),v=camp?y+(homeEnd()-y)*clamp(Math.min(t-1,4-t),0,1):y;
+      const p=sc(x,v,.1);if(p[0]<-9000){on=false;continue;}on?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]);on=true;}ctx.strokeStyle=col;ctx.lineWidth=1.4;ctx.setLineDash([8,6]);ctx.stroke();ctx.setLineDash([]);};
   if(!HERO.on){line(PZ,'rgba(255,215,120,.75)');line(EZ,'rgba(140,175,255,.6)');if(EZ0>0)line(EZ0,'rgba(140,175,255,.6)');}
   if(drag&&drag.type==='lasso'&&drag.pts.length>1){ctx.beginPath();drag.pts.forEach((q,i)=>{const p=sc(q[0],q[1],.1);i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]);});ctx.closePath();
     ctx.fillStyle='rgba(255,210,80,.12)';ctx.fill();ctx.strokeStyle='rgba(255,210,80,.95)';ctx.lineWidth=2;ctx.setLineDash([6,4]);ctx.stroke();ctx.setLineDash([]);}
@@ -10356,8 +10449,8 @@ function overlay(){ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.h
   // the 2D game's own upright labels, placed through the 3D camera
   uprightFrame();const vr=viewRect3(40);
   {ctx.setTransform(dpr,0,0,dpr,0,0);ctx.font='700 12px "Zen Kaku Gothic New",sans-serif';ctx.textAlign='left';
-   const lab=(txt,wy,col)=>{if(HERO.on)return;let best=null;for(let x=W*.04;x<W;x+=W/30){const p=sc(x,wy,.1);if(p[0]>8&&p[0]<sw-160&&p[1]>20&&p[1]<sh-60){best=p;break;}}if(!best)return;ctx.fillStyle='rgba(0,0,0,.45)';ctx.fillText(txt,best[0]+1,best[1]+15);ctx.fillStyle=col;ctx.fillText(txt,best[0],best[1]+14);};
-   lab(TT('自陣 ─ ここに兵を出す','Your camp — deploy troops here'),PZ,'rgba(225,235,255,.92)');if(!S.kt)lab(TT('敵陣','Enemy camp'),EZ,'rgba(255,225,215,.92)');if(S.kt&&S.phase==='battle'&&campFoe())lab(TT('敵が自陣にいる間はここから','While the enemy is in your camp, troops enter here'),H-KT_REAR,'rgba(255,240,190,.95)');uprightFrame();}
+   const lab=(txt,wy,col)=>{if(HERO.on)return;let best=null;for(let x=W*.04;x<W;x+=W/30){if(S.kt&&wy>=PZ&&!insideHome(x,wy))continue;const p=sc(x,wy,.1);if(p[0]>8&&p[0]<sw-160&&p[1]>20&&p[1]<sh-60){best=p;break;}}if(!best)return;ctx.fillStyle='rgba(0,0,0,.45)';ctx.fillText(txt,best[0]+1,best[1]+15);ctx.fillStyle=col;ctx.fillText(txt,best[0],best[1]+14);};
+   lab(TT('自陣 ─ ここに兵を出す','Your camp — deploy troops here'),PZ,'rgba(225,235,255,.92)');if(!S.kt)lab(TT('敵陣','Enemy camp'),EZ,'rgba(255,225,215,.92)');if(S.kt&&S.phase==='battle'&&campFoe())lab(TT('敵が自陣にいる間はここから','While the enemy is in your camp, troops enter here'),homeEnd()-KT_REAR,'rgba(255,240,190,.95)');uprightFrame();}
   const strategic=cam.z<.42;
   if(HERO.on){}else if(strategic)drawSquadMarkers(vr);else if(cam.z<.9)drawSquadTags(vr);
   if(S.intel.length)drawIntel(vr);
@@ -10513,12 +10606,12 @@ function home3(opening=false){
       cam.x+=ROT?dy:dx;cam.y+=ROT?-dx:dy;
       cam.z=Math.min(fitZ*2.8,cam.z*clamp(Math.min(sw*.82/Math.max(1,r-l),sh*.66/Math.max(1,b-t)),.72,1.35));
     }
-    if(!ROT){
+    if(!ROT&&H*cam.z>sh*.84){
       // Keep the near map edge beneath the controls on tall screens.
       for(let i=0;i<4;i++){
         clamp3();camUpdate();
         const gap=sh+5-toScreen3(cam.x,H)[1],bottom=Math.max(...goals.map(h=>toScreen3(h.x,h.y)[1]));
-        if(gap<1||bottom>sh*.855)break;
+        if(gap<1||bottom>sh*.855||gap>sh*.22)break;
         cam.y-=Math.min(gap,sh*.855-bottom)*.88/cam.z;
       }
     }
@@ -10820,7 +10913,7 @@ const KT_SPEEDS=[0,1,4,16];// days per second on the map
 const KT_FARM=[20,30,40,55,70,85,100,120,140,160];
 const KT_FIRST_RAID=120;// The first possible attack is at the start of month five.
 // an enemy soldier inside your camp (looked up at most twice a second, except when placing)
-function campFoe(now){if(!now&&S.cfT!=null&&S.t-S.cfT<.5)return S.cfV;S.cfT=S.t;return S.cfV=S.ents.some(e=>e.side===1&&!e.k.build&&!e.k.ship&&e.hp>0&&e.y>=PZ);}
+function campFoe(now){if(!now&&S.cfT!=null&&S.t-S.cfT<.5)return S.cfV;S.cfT=S.t;return S.cfV=S.ents.some(e=>e.side===1&&!e.k.build&&!e.k.ship&&e.hp>0&&insideHome(e.x,e.y));}
 const KT_MAXG=CAP,KT_AKAMAX=400,KT_REAR=240;// once the battle is on, fresh troops enter only from the back of each camp (240 deep), and not with the enemy close by
 // 赤備: at most 400 on the field at once
 // The field cap includes arrivals, home guards and passengers. Province rosters are uncapped.
@@ -11342,7 +11435,7 @@ function warSeatPreview(p){
   const rows=list.map(c=>{
     const role=c.near?TT('隣接','Neighbor'):TT('遠方','Distant');
     const house=c.ally?TT('同盟・','Ally · ')+warName(c.ally):TT('同勢力','Same house');
-    return '<div>'+pn(c.from)+'　'+ktSum(c.g)+TT('人','')+'　'+c.at+TT('秒','s')+'<br><small>'+role+' ／ '+house+'</small></div>';
+    return '<div>'+pn(c.from)+'　'+ktSum(c.g)+TT('人','')+warStockNote(c)+'　'+c.at+TT('秒','s')+'<br><small>'+role+' ／ '+house+'</small></div>';
   }).join('');
   return '<details class="seatRelief"><summary>'+TT('敵援軍の予定　','Enemy relief · ')+n.toLocaleString('en-US')+TT('人','')+
     '　'+eta+TT('秒','s')+'</summary><small>'+
@@ -11519,6 +11612,56 @@ function warJoin(rows){
   if(n<need||lead.guard>KT_MAXG&&n<KT_MAXG)return null;
   return {from:lead.from,to:lead.to,columns,g,backs:[]};
 }
+// The map still owns a contingent until settlement. Build a disjoint roster
+// at dispatch, including saved orders, without charging the province twice.
+function warStock(part,limit){
+  const stock=SAVE.kt.en[part.from]?.g;
+  if(!stock)return null;
+  const g={};
+  for(const kind of KT_KINDS){
+    const a=stock[kind],b=part.g?.[kind];
+    if(Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a>0&&b>0)g[kind]=Math.min(a,b);
+  }
+  const n=ktSum(g);
+  if(!n||limit<=0)return null;
+  return {...part,stockAtOrder:ktSum(stock),g:n<=limit?g:ktReliefSplit(g,limit)};
+}
+function warCheckAid(list,busy,defence,room=Infinity){
+  const keep=[];
+  for(const c of list||[]){
+    if(busy.has(c.from))continue;
+    const a=warStock(c,Math.min(room,defence?(c.near===false?300:1000):KT_MAXG));
+    if(!a)continue;
+    busy.add(c.from);room-=ktSum(a.g);keep.push(a);
+  }
+  return keep;
+}
+function warCheckOrder(e){
+  const columns=[],used=new Set(),fronts=new Set(),g={};
+  for(const c of warSources(e)){
+    if(used.has(c.from))continue;
+    const a=warStock(c,KT_MAXG);
+    if(!a)continue;
+    if(!a.via)fronts.add(a.from);
+    used.add(a.from);columns.push(a);
+  }
+  const active=columns.filter(c=>!c.via||(e.columns?fronts.has(c.via):SAVE.kt.en[c.via]));
+  const lead=active.find(c=>!c.via)||active[0];
+  if(!lead)return false;
+  for(const c of active)ktAdd(g,c.g);
+  e.from=lead.from;e.g=g;
+  if(e.columns){
+    if(active.length>1)e.columns=active;
+    else delete e.columns;
+    delete e.via;
+  }
+  e.backs=warCheckAid(e.backs,used,false,active.length*KT_MAXG-ktSum(g));
+  return true;
+}
+function warStockNote(c){
+  const n=c.stockAtOrder??ktSum(SAVE.kt.en[c.from]?.g);
+  return TT('（保有'+n+'人）',' (of '+n+')');
+}
 function warSources(e){return e.columns||[{from:e.eFrom||e.from,g:e.eArmy||e.g,via:e.via}];}
 function warCommit(e,day){
   for(const c of warSources(e))SAVE.kt.en[c.from].cd=day+120;
@@ -11594,7 +11737,7 @@ function warAwayOrder(b){
 }
 function warQueueAway(b,res){
   const kt=SAVE.kt,r=b.awayOrder;
-  if(!r||b.def||kt.war.pending.length||!kt.own[r.to]||warSources(r).some(c=>!kt.en[c.from]))return;
+  if(!r||b.def||kt.war.pending.length||!kt.own[r.to]||!warCheckOrder(r))return;
   warCommit(r,kt.day);kt.war.pending.push(r);kt.war.lastRaidDay=kt.day;res.away=r;
 }
 
@@ -11621,7 +11764,7 @@ function warDone(from,to){
 function warOther(p){return SAVE.kt?.war?.pending.some(e=>e.to===p&&p!==S?.kt?.target);}
 function warPreview(list){
   if(!list?.length)return '';
-  return '<p><small>'+TT('敵援軍の到着予定　','Expected enemy reinforcements · ')+list.map(r=>(r.ally?warName(r.ally)+TT('の援軍・',' relief · '):'')+pn(r.from)+' '+ktSum(r.g)+TT('人','')+'（'+r.at+TT('秒','s')+'）').join(' · ')+'</small></p>';
+  return '<p><small>'+TT('敵援軍の到着予定　','Expected enemy reinforcements · ')+list.map(r=>(r.ally?warName(r.ally)+TT('の援軍・',' relief · '):'')+pn(r.from)+' '+ktSum(r.g)+TT('人','')+warStockNote(r)+'（'+r.at+TT('秒','s')+'）').join(' · ')+'</small></p>';
 }
 // Label only visible columns. Do not reveal headcounts through fog.
 function warDrawOrigins(ctx){
@@ -11682,7 +11825,7 @@ function warRoster(columns){
   const line=columns.filter(c=>!c.via).length;
   const rear=columns.length-line;
   const total=columns.reduce((n,c)=>n+ktSum(c.g),0).toLocaleString('en-US');
-  const rows=columns.map(c=>pn(c.from)+(c.via?TT(`（${pn(c.via)}経由）`,` via ${pn(c.via)}`):'')+' '+ktSum(c.g).toLocaleString('en-US')+TT('人',''));
+  const rows=columns.map(c=>pn(c.from)+(c.via?TT(`（${pn(c.via)}経由）`,` via ${pn(c.via)}`):'')+' '+ktSum(c.g).toLocaleString('en-US')+TT('人','')+warStockNote(c));
   return `<p><b>${TT(`連合軍　前線${line}か国・後方${rear}か国　計${total}人`,`Joint army · ${line} front, ${rear} rear · ${total} troops`)}</b><br>
     ${TT(line+'方面から進軍。後方の援軍は合流先の方面に加わります。',line+' fronts. Reinforcements join their front.')}<br>
     <small>${rows.join(' ／ ')}</small></p>`;
@@ -11797,6 +11940,9 @@ function warArrive(b){
   const justIn=[];
   for(const c of b.backs){
     if(c.in||S.battleT<c.at)continue;
+    const available=warStock(c,b.def?KT_MAXG:c.near===false?300:1000);
+    if(!available){c.cancelled=true;continue;}
+    c.g=available.g;
     c.in=1;b.activeAt=S.battleT;ktAdd(S.epool,c.g);
     b.supported=(b.supported||0)+ktSum(c.g);
     if(!b.def&&!b.columns){
@@ -11805,6 +11951,7 @@ function warArrive(b){
     }
     justIn.push(c);
   }
+  if(b.backs.some(c=>c.cancelled))b.backs=b.backs.filter(c=>!c.cancelled);
   if(justIn.length){SFX.drums();warAnnounce(b,justIn);}
 }
 
@@ -11870,7 +12017,7 @@ function ktTurn(){const kt=SAVE.kt;if(!kt||KTV.event||ovMode==='fields'||$('#ktE
 function ktClock(dt){}
 // an enemy army is coming: meet it in battle, or leave it to the garrison
 function ktEvent(){const E=KTV.event,kt=SAVE.kt,el=$('#ktE');if(!E||!el)return;ktHead();
-  if(!kt.own[E.to]||!kt.en[E.from]){
+  if(!kt.own[E.to]||!warCheckOrder(E)){
     warDone(E.from,E.to);KTV.event=kt.war?.pending[0]||null;el.hidden=true;save();ktHead();if(KTV.event)ktEvent();else warNotify();return;
   }
   const G=kt.own[E.to].g,n=ktSum(E.g),gn=ktSum(G);
@@ -11993,7 +12140,7 @@ function ktPaint(){if(!KTC)return;const{g,cv,PX,full}=KTC,{X,Y}=PX,M=nmData(),kt
     if(!big&&!own&&!att&&!pick&&!sel)continue;
     labels.push({p,x,y,own,n,att,rank:sel?4:pick?3:own?2:att?1:0});}
   for(const {p,x,y,own,n,att} of labels.sort((a,b)=>b.rank-a.rank)){
-    const lab=own?String(n):TT('約','~')+Math.round(n/10)*10;g.font=`800 ${fs}px "Shippori Mincho B1",serif`;const w=g.measureText(lab).width+8*dpr;
+    const lab=String(n);g.font=`800 ${fs}px "Shippori Mincho B1",serif`;const w=g.measureText(lab).width+8*dpr;
     g.font=`700 ${Math.round(fs*.94)}px "Shippori Mincho B1",serif`;
     const half=Math.max(w/2,big?g.measureText(EN()?PROV_EN[p.n]||p.n:pdn(p.n)).width/2:0)+2*dpr;
     const l=x-half,r=x+Math.max(half,own?.cs?.some(ktMapCastle)?w/2+fs*1.2+4*dpr:0),t=y-(big?1.95:.85)*fs,b=y+.85*fs;
@@ -12134,11 +12281,14 @@ function ktMarch(target,from,army){const kt=SAVE.kt;
     ktMsg(TT('出陣元と人数を選び直してください。','Select the origin and troops again.'));return;
   }
   army={...army};
-  KT_GO={target,from,bottom:from,top:target,army,calls:[],eArmy:{...kt.en[target].g},backs:warSupport(target),eBack:null};
+  KT_GO={target,from,bottom:from,top:target,army,calls:[],eArmy:{...kt.en[target].g},backs:warCheckAid(warSupport(target),new Set([target]),true),eBack:null};
   KT_GO.awayOrder=warAwayOrder(KT_GO);
   SFX.drums();cancelMid();startLevel(ktLv(target),false,'nation');}
 // meet an invasion: your garrison against their army, on that province's field
 function ktDefend(E,auto=false){const kt=SAVE.kt;
+  if(!warCheckOrder(E)){
+    warDone(E.from,E.to);KTV.event=null;save();showKt();return;
+  }
   KT_GO={def:1,target:E.to,from:E.to,eFrom:E.from,columns:E.columns,bottom:E.to,top:E.via||E.from,via:E.via||null,noWatch:!!E.via,army:{...kt.own[E.to].g},calls:[],eArmy:{...E.g},backs:E.backs?.map(c=>({...c})),eBack:null};
   const battle=KT_GO;SFX.drums();cancelMid();
   if(auto==='instant'){
@@ -12167,92 +12317,210 @@ function ktAuto(E){return ktDefend(E,true);}
    the way you march: from Sagami into Musashi you go north, from Kai into Musashi you go east. Coasts from the conquest
    map; a crossing over the sea is a landing (ships). The world generator keeps a land way open if a bay cuts the line. */
 let KT_SHP=null;const KT_SEED0=70000;
-function ktDims(){const A=17e6,r=.72,r64=v=>Math.round(v/64)*64;return{W:r64(Math.sqrt(A*r)),H:r64(Math.sqrt(A/r))};}
+// All fields share a single metric, including far coasts, islands and staging areas.
+// Work in north-up world units (+X east, +Y south). The engine's march axis
+// is a rigid change of basis. No parameter of a battle can scale the world.
+const KT_SITE_SCALE=3904/70, KT_TILE=512;
+function ktPoint(lo,la){return [(lo-125)*90*KT_SITE_SCALE,(46-la)*111*KT_SITE_SCALE];}
+function ktSeat(p){return ktPoint(...PROV_LL[p]);}
+function ktLocal(K,x,y){
+  const u=x-K.x,v=y-K.y;
+  return [K.cx+u*K.c+v*K.s,K.cy+v*K.c-u*K.s];
+}
+function ktToPx(lo,la){return ktLocal(KT_SHP,...ktPoint(lo,la));}
+function ktToGeo(x,y){
+  const K=KT_SHP,u=x-K.cx,v=y-K.cy;
+  return [125+(K.x+u*K.c-v*K.s)/(90*KT_SITE_SCALE),46-(K.y+v*K.c+u*K.s)/(111*KT_SITE_SCALE)];
+}
+function ktFrame(own,enemy,fields=null,fronts=null){
+  const [x,y]=ktSeat(own),keys=[...new Set([enemy,...(fronts||[])])].sort();
+  const pts=keys.map(p=>{const [u,v]=ktSeat(p);return [u-x,v-y];});
+  const angles=pts.map(([u,v])=>Math.atan2(u,-v)).sort((a,b)=>a-b);
+  let gap=-1,heading=0;
+  for(let i=0;i<angles.length;i++){
+    const a=angles[i],b=angles[i+1]??angles[0]+2*Math.PI;
+    if(b-a>gap){gap=b-a;heading=(a+b)/2+Math.PI;}
+  }
+  // Fit all direct approaches. For widely separated fronts minimise empty
+  // corners, without treating a reserve column as an extra seat.
+  let best=null;
+  const round=v=>Math.ceil((v-1e-7)/256)*256;
+  function offer(a){
+    const c=Math.cos(a),s=Math.sin(a);
+    let l=0,r=0,t=0,b=0;
+    for(const [u,v] of pts){
+      const i=c*u+s*v,j=c*v-s*u;
+      l=Math.min(l,i);r=Math.max(r,i);t=Math.min(t,j);b=Math.max(b,j);
+    }
+    const back=b;
+    if(fields)for(const f of fields){
+      const [fx,fy]=ktPoint(f.lo,f.la),u=fx-x,v=fy-y;
+      if(!Number.isFinite(u+v))continue;
+      const i=c*u+s*v,j=c*v-s*u;
+      l=Math.min(l,i);r=Math.max(r,i);t=Math.min(t,j);b=Math.max(b,j);
+    }
+    const width=round(Math.max(2560,r-l+1664)),height=round(Math.max(2560,b-t+1664));
+    const score=width*height*(1+back/1800+.08*(1-Math.cos(heading-a)));
+    if(best&&score>=best.score)return;
+    best={score,c,s,cx:(width-l-r)*.5,cy:height-b-832,W:width,H:height};
+  }
+  offer(heading);
+  if(pts.length>1&&!fields)for(const a of angles)offer(a);
+  const K={...best,x,y,own,enemy,fronts,k:KT_SITE_SCALE,kt:1,naval:false};
+  K.sites=[own,...keys].map(p=>{const [x,y]=ktLocal(K,...ktSeat(p));return {p,x,y};});
+  return K;
+}
+function ktShape(own,enemy,fields=null,fronts=null){return ktFrame(own,enemy,fields,fronts);}
+function ktFronts(b){return b.columns?.filter(c=>!c.via).map(c=>c.from);}
+function ktDims(){
+  const b=KT_GO;
+  if(!b)return {W:3584,H:4864};
+  const {W,H}=ktFrame(b.bottom,b.top,null,ktFronts(b));return {W,H,kt:1};
+}
+// North-up terrain sheets. Identical 16-unit sample lattice on every sheet,
+// including the extra row/column shared with its neighbour. Dynamic works,
+// travel costs, occupiers and fog never enter the cache.
+const KT_SHEETS=new Map(),KT_N=KT_TILE/16,KT_PITCH=KT_N+1;
+let ktCoast,ktRoads;
+function ktShore(){
+  if(ktCoast)return ktCoast;
+  const M=nmData();
+  ktCoast=[...M.jp,...M.kr,...M.land].map(poly=>{
+    const edges=[];
+    let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+    let [x,y]=ktPoint(...poly[poly.length-1]);
+    for(const p of poly){
+      const [u,v]=ktPoint(...p),dx=u-x,dy=v-y;
+      left=Math.min(left,u);right=Math.max(right,u);top=Math.min(top,v);bottom=Math.max(bottom,v);
+      if(dx||dy)edges.push({x,y,u,v,dx,dy,r:1/(dx*dx+dy*dy)});
+      x=u;y=v;
+    }
+    return {left,right,top,bottom,edges};
+  });
+  return ktCoast;
+}
+function ktSheet(ix,iy){
+  const id=iy*4096+ix;
+  let tile=KT_SHEETS.get(id);
+  if(tile){KT_SHEETS.delete(id);KT_SHEETS.set(id,tile);return tile;}
+  const x0=ix*KT_TILE,y0=iy*KT_TILE,B=KT_PITCH,N=B*B;
+  const inner=new Uint8Array(N),d2=new Float32Array(N).fill(128**2);
+  for(const r of ktShore()){
+    if(r.left>x0+KT_TILE+128||r.right<x0-128||r.top>y0+KT_TILE+128||r.bottom<y0-128)continue;
+    const cuts=Array.from({length:B},()=>[]);
+    for(const {x,y,u,v,dx,dy,r:inv} of r.edges){
+      const start=(Math.min(y,v)-y0)/16,end=(Math.max(y,v)-y0)/16;
+      if(start>KT_N+8||end< -8)continue;
+      for(let j=Math.max(0,Math.ceil(start));j<end&&j<B;j++)cuts[j].push((x-x0+(y0+j*16-y)*dx/dy)/16);
+      const lo=Math.max(0,Math.ceil((Math.min(x,u)-x0)/16)-8),hi=Math.min(KT_N,Math.floor((Math.max(x,u)-x0)/16)+8);
+      if(lo>hi)continue;
+      for(let j=Math.max(0,Math.ceil(start)-8);j<=end+8&&j<B;j++)for(let i=lo;i<=hi;i++){
+        const a=x0+16*i-x,b=y0+16*j-y,t=clamp((a*dx+b*dy)*inv,0,1),k=j*B+i;
+        d2[k]=Math.min(d2[k],(a-t*dx)**2+(b-t*dy)**2);
+      }
+    }
+    for(let j=0;j<B;j++){
+      const xs=cuts[j].sort((a,b)=>a-b);
+      for(let h=1;h<xs.length;h+=2)
+        for(let i=Math.max(0,Math.ceil(xs[h-1]));i<xs[h]&&i<B;i++)inner[j*B+i]=1;
+    }
+  }
+  const sea=new Float32Array(N),e=new Float32Array(N),ms=new Float32Array(N);
+  for(let j=0;j<B;j++)for(let i=0;i<B;i++){
+    const k=j*B+i,lo=125+(x0+i*16)/(90*KT_SITE_SCALE),la=46-(y0+j*16)/(111*KT_SITE_SCALE);
+    sea[k]=(inner[k]?1:-1)*Math.sqrt(d2[k]);
+    e[k]=clamp(ktAltitude(lo,la),0,1);
+    ms[k]=clamp((.12+.82*Math.log1p(ktMetres(lo,la)/110)/3.6-.72)*4,0,.86);
+  }
+  tile={e,ms,sea};KT_SHEETS.set(id,tile);
+  if(KT_SHEETS.size>640)KT_SHEETS.delete(KT_SHEETS.keys().next().value);
+  return tile;
+}
+function ktValue(g,k,u,v){
+  return (g[k]*(1-u)+g[k+1]*u)*(1-v)+(g[k+KT_PITCH]*(1-u)+g[k+KT_PITCH+1]*u)*v;
+}
+async function ktAssemble(K,progress){
+  SEA=new Float32Array(EW*EH);E=new Float32Array(EW*EH);MS=new Float32Array(EW*EH);
+  let last=-Infinity,tile,start=performance.now();
+  // Process short bands so a diagonal window never evicts its own leading edge.
+  for(let row=0;row<EH;row+=32){
+    for(let col=0;col<EW;col+=32){
+      for(let j=row;j<Math.min(EH,row+32);j++){
+        const y=(j+.5)*ER-K.cy;
+        for(let i=col;i<Math.min(EW,col+32);i++){
+          const x=(i+.5)*ER-K.cx,a=K.x+x*K.c-y*K.s,b=K.y+y*K.c+x*K.s;
+          const tx=Math.floor(a/KT_TILE),ty=Math.floor(b/KT_TILE),id=ty*4096+tx;
+          if(last!==id){tile=ktSheet(tx,ty);last=id;}
+          const u=(a-tx*KT_TILE)/16,v=(b-ty*KT_TILE)/16,k=(v|0)*KT_PITCH+(u|0),p=j*EW+i;
+          const r=u-(u|0),t=v-(v|0);
+          SEA[p]=ktValue(tile.sea,k,r,t);
+          E[p]=ktValue(tile.e,k,r,t);MS[p]=ktValue(tile.ms,k,r,t);
+        }
+      }
+      if(performance.now()-start>15){progress(.01+.16*row/EH);await sleep();start=performance.now();}
+    }
+  }
+  ktSeats(K);
+  for(let p=0;p<SEA.length;p++)if(SEA[p]<0){E[p]=.02;MS[p]=-1;}
+}
+// Persistent routes belong to the national graph, never to the opposing pair.
+// Split at water and cliffs. Bridges remain anchored to upstream distance.
+function ktRoadNetwork(){
+  if(ktRoads)return ktRoads;
+  ktRoads=[];
+  for(const [p,near] of Object.entries(ktAdj()))for(const q of near){
+    if(q<=p||!ktLandAdj(p,q))continue;
+    const [x,y]=ktSeat(p),[u,v]=ktSeat(q),dx=u-x,dy=v-y,L=Math.hypot(dx,dy),n=Math.ceil(L/12);
+    const line=[];
+    for(let i=0;i<=n;i++){
+      const a=i/n,b=Math.min(L*.04,96)*Math.sin(a*Math.PI)*Math.sin(a*11+x*.001);
+      line.push([x+dx*a-b*dy/L,y+dy*a+b*dx/L]);
+    }
+    ktRoads.push(line);
+  }
+  return ktRoads;
+}
+function ktWindowRoads(K){
+  const roads=[];
+  for(const path of ktRoadNetwork()){
+    let line=null;
+    for(const [u,v] of path){
+      const [x,y]=ktLocal(K,u,v);
+      if(x<2||x>=W-2||y<2||y>=H-2||blk[cellOf(x,y)]){line=null;continue;}
+      if(!line)roads.push(line=[]);
+      line.push([x,y]);
+      const i=cellOf(x,y);road[i]=1;
+      if(spd[i]>=1){spd[i]=1.15;cost[i]=.85;}
+    }
+  }
+  return roads;
+}
+
 let KT_LANDADJ=null;// neighbours by land only (the sea crossings make a landing battle)
 function ktLandAdj(a,b){if(!KT_LANDADJ){ktAdj();}return KT_LANDADJ[a]&&KT_LANDADJ[a].has(b);}
 function ktSeed(a,b){const P=ktProvs();return KT_SEED0+P.indexOf(a)*100+P.indexOf(b);}
-function ktShape(own,enemy,fields=null,fronts=null){const S=PROV_LL[own],T=PROV_LL[enemy],M=nmData(),hq=CFG.hq||90;
-  const la0=fronts?.length>1?S[1]:(S[1]+T[1])/2,lo0=(S[0]+T[0])/2,kx=111*Math.cos(la0*Math.PI/180),km=(lo,la)=>[(lo-lo0)*kx,(la-la0)*111];
-  const s=km(S[0],S[1]),t=km(T[0],T[1]),L=Math.hypot(t[0]-s[0],t[1]-s[1])||1,up=[(t[0]-s[0])/L,(t[1]-s[1])/L],rt=[up[1],-up[0]];
-  const loc=(lo,la)=>{const p=km(lo,la);return[p[0]*rt[0]+p[1]*rt[1],p[0]*up[0]+p[1]*up[1]];};
-  const rings=[...M.jp,...M.kr,...M.land].map(r=>{const q=r.map(p=>loc(p[0],p[1]));let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const p of q){x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1]);}return{q,x0,x1,y0,y1};});
-  const inP=(x,y,q)=>{let c=false;for(let i=0,j=q.length-1;i<q.length;j=i++){const a=q[i],b=q[j];if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])c=!c;}return c;};
-  const landAt=(u,v)=>rings.some(r=>u>=r.x0&&u<=r.x1&&v>=r.y0&&v<=r.y1&&inP(u,v,r.q));
-  // a window: zoom z (1 = the capitals a fifth from the top), and both capitals moved sideways by f of the width
-  const win=(z,f)=>{const k=(H-960)/Math.max(L,70)/z,v1=-L/2+(H-400)/k,v0=v1-H/k,uc=-f*W/k,u0=uc-W/2/k,u1=uc+W/2/k;return{k,b:[u0,v0,u1,v1],f};};
-  // can you walk from one capital to the other inside this window? (a coarse grid over the real coast)
-  const walk=w=>{const[u0,v0,u1,v1]=w.b,GX=48,GY=Math.round(48*H/W),cu=(u1-u0)/GX,cv=(v1-v0)/GY,land=new Uint8Array(GX*GY);
-    for(let j=0;j<GY;j++)for(let i=0;i<GX;i++)land[j*GX+i]=landAt(u0+(i+.5)*cu,v1-(j+.5)*cv)?1:0;
-    const cell=(u,v)=>clamp(Math.floor((v1-v)/cv),0,GY-1)*GX+clamp(Math.floor((u-u0)/cu),0,GX-1);
-    const a=cell(0,-L/2),z=cell(0,L/2);land[a]=land[z]=1;const seen=new Uint8Array(GX*GY),Q=[a];seen[a]=1;
-    while(Q.length){const c=Q.pop();if(c===z)return true;const x=c%GX,y=(c/GX)|0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=GX||ny>=GY)continue;const n=ny*GX+nx;if(!seen[n]&&land[n]){seen[n]=1;Q.push(n);}}}
-    return false;};
-  // a landing when the line between the capitals runs mostly over the sea (Sagami to Awa, Chikuzen to Mimana…)
-  let sea=0;const N=24;for(let i=1;i<N;i++){const f=i/N;if(!landAt(0,-L/2+L*f))sea++;}
-  // find a window with a real way round by land (round a bay rather than a thin causeway over it). When the line itself
-  // is mostly sea, only a short way round counts (Musashi-Kazusa round the head of the bay); otherwise it is a landing.
-  const seaLine=sea/(N-1)>.35;let naval=false,w=win(1,0);
-  if(!walk(w)){let got=null;
-    for(const z of seaLine?[1.4,2]:[1.4,2,2.8,4]){for(const f of[0,-.22,.22,-.38,.38]){const c=win(z,f);if(walk(c)){got=c;break;}}if(got)break;}
-    if(got)w=got;else naval=true;}
-  else if(seaLine&&!walk(win(1,0)))naval=true;
-  if(fronts?.length>1){
-    // Fit the actual source seats. Keep the line bisecting the extreme
-    // approaches upright, independent of which province sends more men.
-    const vec=fronts.map(p=>km(...PROV_LL[p])).map(([x,y])=>[x-s[0],y-s[1]]);
-    const angles=vec.map(([x,y])=>Math.atan2(y,x)).sort((x,y)=>x-y);
-    let gap=-1,mid=0;
-    for(let i=0;i<angles.length;i++){
-      const a=angles[i],b=angles[i+1]??angles[0]+2*Math.PI;
-      if(b-a>gap){gap=b-a;mid=(a+b)/2+Math.PI;}
-    }
-    up[0]=Math.cos(mid);up[1]=Math.sin(mid);rt[0]=up[1];rt[1]=-up[0];
-    const [ux,uy]=loc(...S);
-    const places=fronts.map(p=>loc(...PROV_LL[p]));
-    const left=Math.min(ux,...places.map(p=>p[0])),right=Math.max(ux,...places.map(p=>p[0]));
-    const peak=Math.max(uy,...places.map(p=>p[1]));
-    const k=Math.min(w.k,(W-820)/Math.max(1,right-left),(H-960)/Math.max(70,peak-uy));
-    const x0=(left+right-W/k)/2,y0=uy-400/k;
-    w={b:[x0,y0,x0+W/k,y0+H/k],k,f:0};
-  }
-  if(fields){
-    // Keep saved coordinates (including fields inherited from earlier campaigns) in view.
-    let [x0,y0,x1,y1]=w.b;
-    for(const f of fields){const [x,y]=loc(f.lo,f.la);x0=Math.min(x0,x-3);y0=Math.min(y0,y-3);x1=Math.max(x1,x+3);y1=Math.max(y1,y+3);}
-    const k=Math.min(W/(x1-x0),H/(y1-y0));
-    w={...w,k,b:[x0,y0,x0+W/k,y0+H/k]};
-  }
-  const[u0,v0,u1,v1]=w.b,k=w.k;
-  const clip=poly=>{const cut=(pts,inside,inter)=>{const out=[];for(let i=0;i<pts.length;i++){const a=pts[(i+pts.length-1)%pts.length],c=pts[i],ia=inside(a),ic=inside(c);if(ic){if(!ia)out.push(inter(a,c));out.push(c);}else if(ia)out.push(inter(a,c));}return out;};
-    const ix=x=>(a,c)=>[x,a[1]+(c[1]-a[1])*(x-a[0])/(c[0]-a[0])],iy=y=>(a,c)=>[a[0]+(c[0]-a[0])*(y-a[1])/(c[1]-a[1]),y];let q=poly;
-    for(const[f,g]of[[p=>p[0]>=u0,ix(u0)],[p=>p[0]<=u1,ix(u1)],[p=>p[1]>=v0,iy(v0)],[p=>p[1]<=v1,iy(v1)]]){if(!q.length)break;q=cut(q,f,g);}return q;};
-  const land=[];for(const r of rings){if(r.x1<u0||r.x0>u1||r.y1<v0||r.y0>v1)continue;const c=clip(r.q);if(c.length>=3)land.push(c);}
-  // shapePolys maps b with "latitude" downward: hand it the local (u, v) as (lon, lat). sx/tx: where the capitals stand across the field
-  return{kt:1,own,enemy,fronts,b:w.b,land,lakes:[],sx:.5+w.f,tx:.5+w.f,ty:(H-hq-L*k)/H,naval,landing:0,k,lo0,la0,kx,up,rt,zoom:w};}
-// field position <-> longitude/latitude, for castles kept between battles
-function ktToPx(lo,la){const K=KT_SHP,p=[(lo-K.lo0)*K.kx,(la-K.la0)*111],u=p[0]*K.rt[0]+p[1]*K.rt[1],v=p[0]*K.up[0]+p[1]*K.up[1];return[(u-K.b[0])*K.k,(K.b[3]-v)*K.k];}
-function ktToGeo(x,y){const K=KT_SHP,u=x/K.k+K.b[0],v=K.b[3]-y/K.k,p0=u*K.rt[0]+v*K.up[0],p1=u*K.rt[1]+v*K.up[1];return[K.lo0+p0/K.kx,K.la0+p1/111];}
 // the province a castle belongs to: the nearest seat, or if that is not yours, the nearest of your own provinces
 function ktProvMine(lo,la,own,r=.6){const p=ktProvAt(lo,la);if(own[p])return p;let best=null,bd=1e9;for(const n in own){const c=PROV_LL[n];if(!c)continue;const d=((c[0]-lo)*Math.cos(c[1]*Math.PI/180))**2+(c[1]-la)**2;if(d<bd){bd=d;best=n;}}return bd<r*r?best:p;}
 function ktProvAt(lo,la){let best=null,bd=1e9;for(const n in PROV_LL){const c=PROV_LL[n],d=((c[0]-lo)*Math.cos(c[1]*Math.PI/180))**2+(c[1]-la)**2;if(d<bd){bd=d;best=n;}}return best;}
 // your fields as paddies on this battlefield (part of the ground: they cannot be destroyed)
 function ktPaddies(){const kt=SAVE.kt,out=[],K=KT_SHP;if(!K||!kt)return out;const fw=Math.max(34,.8*K.k),fh=Math.max(24,.55*K.k);
-  for(const p in kt.own)(kt.own[p].fields||[]).forEach((f,i)=>{const[x,y]=ktToPx(f.lo,f.la);if(x<fw||y<fh||x>W-fw||y>H-fh)return;out.push({x,y,w:fw,h:fh,rot:((f.lo*977+f.la*631)%1)*.8-.4});});
+  for(const p in kt.own)(kt.own[p].fields||[]).forEach((f,i)=>{const[x,y]=ktToPx(f.lo,f.la);if(x<fw||y<fh||x>W-fw||y>H-fh)return;out.push({x,y,w:fw,h:fh,rot:((f.lo*977+f.la*631)%1)*.8-.4-Math.atan2(KT_SHP.s,KT_SHP.c)});});
   return out;}
 /* ---------- Player works stay at their geographic coordinates across changes of control. ---------- */
 function ktWorks(p){return SAVE.kt.own[p]||SAVE.kt.en[p]?.keep;}
+function ktSitePosition(c){return ktToPx(c.lo,c.la).map(v=>Math.round(v*1e7)/1e7);}
 function ktLoadCastles(){
   const kt=SAVE.kt,KT=S.kt,buildings=[];
   S.ktLoad={};
   // Snap away projection roundoff at grid boundaries, without mirroring the rear of the field.
-  const px=c=>ktToPx(c.lo,c.la).map(v=>Math.round(v*1e7)/1e7);
+  const px=ktSitePosition;
   const provinces=Object.keys(kt.own);
-  for(const p of KT_SHP.fronts||[KT.top])if(kt.en[p]?.keep)provinces.push(p);
+  for(const p of new Set([KT.top,...(KT_SHP.fronts||[])]))if(kt.en[p]?.keep)provinces.push(p);
   for(const p of provinces){
     const o=ktWorks(p),L=S.ktLoad[p]={cs:new Set(),tr:new Set()};
     (o.cs||[]).forEach((c,i)=>{
       const e=restoreWork(c,...px(c),kt.en[p]?1:0);if(!e)return;
-      e.ktc=p+':'+i;L.cs.add(i);buildings.push(e);
+      ktOrient(e,c,o.cs);e.ktc=p+':'+i;L.cs.add(i);buildings.push(e);
     });
     restoreMoat(o.tr||[],px,(t,i)=>{t.ktc=p+':'+i;L.tr.add(i);});
   }
@@ -12262,6 +12530,11 @@ function ktKeepCastles(){
   const kt=SAVE.kt,home=S.kt.bottom,L=S.ktLoad||{};
   // After a lost defence the home province may already be in the enemy table.
   if(!ktWorks(home)&&kt.en[home])kt.en[home].keep={cs:[],tr:[],fields:[]};
+  const written=S.ktLoad={};
+  const bind=(p,type,e,i)=>{
+    const set=written[p]??={cs:new Set(),tr:new Set()};
+    set[type].add(i);e.ktc=p+':'+i;
+  };
   const cs=S.ents.filter(standing),alive=new Map(),aliveT=new Map(),where=new Map();
   for(const e of S.ents)if(e.ktc&&e.hp>0&&!e.full)alive.set(e.ktc,e);
   for(const t of S.trenches)if(t.ktc&&intact(t))aliveT.set(t.ktc,t);
@@ -12271,37 +12544,43 @@ function ktKeepCastles(){
     const next=[];
     (o.cs||[]).forEach((c,i)=>{
       if(!L[p].cs.has(i)){next.push(c);return;}
-      const e=alive.get(p+':'+i);if(e)next.push({...c,...workKind(e)});
+      const e=alive.get(p+':'+i);if(e){bind(p,'cs',e,next.length);next.push({...c,...workKind(e)});}
     });
     o.cs=next;
     const tr=[],idx=[];
     (o.tr||[]).forEach((t,i)=>{
       const live=aliveT.get(p+':'+i);
       if(L[p].tr.has(i)&&!live)return;
-      idx[i]=tr.length;if(live)where.set(live,[p,tr.length]);
+      idx[i]=tr.length;if(live){bind(p,'tr',live,tr.length);where.set(live,[p,tr.length]);}
       tr.push({...t});
     });
     for(const t of tr)t.l=idx[t.l]??-1;
     o.tr=tr;
   }
   // A forward post on unclaimed ground still belongs to the expedition if the attack failed.
-  const owner=(lo,la)=>{const p=ktProvMine(lo,la,kt.own,.3);return kt.own[p]?p:home;};
+  const owner=(lo,la)=>{
+    // A wall built this turn around a lost seat stays with that seat.
+    if(ktProvAt(lo,la)===home)return home;
+    const p=ktProvMine(lo,la,kt.own,.3);
+    return kt.own[p]?p:home;
+  };
   for(const e of cs){
     if(e.ktc)continue;
-    const [lo,la]=ktToGeo(e.x,e.y),o=ktWorks(owner(lo,la));
+    const [lo,la]=ktToGeo(e.x,e.y),p=owner(lo,la),o=ktWorks(p);
+    bind(p,'cs',e,o.cs?.length||0);
     (o.cs||(o.cs=[])).push({lo,la,site:KT_ATLAS_VERSION,...workKind(e)});
   }
   for(const t of S.trenches){
     if(t.ktc||!intact(t)||t.enemyWork&&(S.kt.def||!kt.own[S.kt.target]))continue;
     const [lo,la]=ktToGeo(t.x,t.y),link=where.get(S.trenches[t.l]);
     const p=t.enemyWork?S.kt.target:link?link[0]:owner(lo,la),o=ktWorks(p),tr=o.tr||(o.tr=[]);
-    where.set(t,[p,tr.length]);tr.push({lo,la,site:KT_ATLAS_VERSION,l:link?link[1]:-1});
+    bind(p,'tr',t,tr.length);where.set(t,[p,tr.length]);tr.push({lo,la,site:KT_ATLAS_VERSION,l:link?link[1]:-1});
   }
 }
 
 // 領内見分 uses the campaign's terrain and geographic coordinates. No battle clock or MP.
 async function ktSurvey(p){
-  const kt=SAVE.kt,o=kt.own[p],adj=[...ktAdj()[p]],top=adj.find(q=>kt.en[q])||adj[0]||p;
+  const kt=SAVE.kt,o=kt.own[p],adj=[...ktAdj()[p]],top=adj.sort()[0]||p;
   if(!o||KTV.event||!top)return;
   SFX.click();cancelMid();S=null;
   openOv('fields',`<section class="farms">
@@ -12316,8 +12595,8 @@ async function ktSurvey(p){
   let resizeWatch;
   back.onclick=()=>{resizeWatch?.disconnect();KTV.sel=p;KTV.mode='info';showKt();};
   try{
-    setMode('nation',ktDims());
     KT_SHP=ktShape(p,top,o.fields||[]);
+    setMode('nation',KT_SHP);
     await makeWorld(ktSeed(p,top),(n,t)=>{load.textContent=TT('領内を描いています','Drawing the province')+'　'+Math.floor(n*100)+'%';});
     if(!cv.isConnected)return;
     resizeWatch=ktFieldMap(p,cv);
@@ -12328,7 +12607,7 @@ async function ktSurvey(p){
 function ktFieldMap(p,cv){
   const o=SAVE.kt.own[p],g=cv.getContext('2d'),price=$('#fpPrice'),buy=$('#fpBuy'),note=$('#fpNote');
   const w=Math.max(34,.8*KT_SHP.k),h=Math.max(24,.55*KT_SHP.k),castles=(o.cs||[]).filter(ktMapCastle);
-  const plot=f=>{const [x,y]=ktToPx(f.lo,f.la);return{x,y,w,h,rot:((f.lo*977+f.la*631)%1)*.8-.4};};
+  const plot=f=>{const [x,y]=ktToPx(f.lo,f.la);return{x,y,w,h,rot:((f.lo*977+f.la*631)%1)*.8-.4-Math.atan2(KT_SHP.s,KT_SHP.c)};};
   const fields=o.fields.map(plot),forts=castles.map(plot);
   const centre=ktToPx(...PROV_LL[p]);
   const mask=document.createElement('canvas');mask.width=GW;mask.height=GH;
@@ -12664,9 +12943,13 @@ function ktFortNow(){const L=S.level;ktRidgePlan();
   S.ePlan=[];S.mp[1]=Math.max(S.mp[1],100+L*8);}
 // the enemy places its garrison from its fixed pool (no MP); returns false when nothing is left to place
 // Only the expedition can leave its home camp. Never change map totals mid-battle.
-function ktWatchInside(side,y){return side?inEnemyZone(y):y>=PZ&&y<=H;}
+function ktWatchInside(side,y,x=HQP[side].x){
+  if(!side)return insideHome(x,y)&&y<=H;
+  if(!ktWide())return inEnemyZone(y);
+  return S.ehq.some(h=>Math.abs(x-h.x)<=1280&&y>=h.y-560&&y<=h.y+630);
+}
 function ktRaided(side){
-  for(const e of S.ents)if(e.side===1-side&&e.hp>0&&!e.boarded&&!e.k.build&&!e.k.ship&&ktWatchInside(side,e.y))return true;
+  for(const e of S.ents)if(e.side===1-side&&e.hp>0&&!e.boarded&&!e.k.build&&!e.k.ship&&ktWatchInside(side,e.y,e.x))return true;
   return false;
 }
 function ktWatchTick(K_){
@@ -12706,9 +12989,9 @@ function ktWatchBounds(w){
   for(const e of w.units){
     if(e.hp<=0)continue;
     w.units[alive++]=e;
-    if(!ktWatchInside(w.side,e.y)){e.x=e.watchX??e.home.x;e.y=e.watchY??e.home.y;}
+    if(!ktWatchInside(w.side,e.y,e.x)){e.x=e.watchX??e.home.x;e.y=e.watchY??e.home.y;}
     else{e.watchX=e.x;e.watchY=e.y;}
-    if(e.st==='adv'||e.st==='gen'||e.boardOn||e.st==='move'&&!ktWatchInside(w.side,e.ay)){
+    if(e.st==='adv'||e.st==='gen'||e.boardOn||e.st==='move'&&!ktWatchInside(w.side,e.ay,e.ax)){
       e.st='hold';e.ax=e.x;e.ay=e.y;e.then=e.fld=e.lord=e.boardOn=e.turn=null;
     }
   }
@@ -12742,11 +13025,15 @@ function warDeployColumns(b){
   const mixedSea=S.ehq.some(q=>land[cellOf(q.x,q.y)]>=1e9);
   for(const pitch of [14,12,10,8,6,4]){
     slots.length=0;
-    for(let x=24;x<W-24;x+=pitch)for(let y=EZ-24;y>=EZ0+20;y-=pitch){
+    for(const seat of S.ehq)
+    for(let x=Math.max(24,seat.x-535);x<Math.min(W-24,seat.x+535);x+=pitch)
+    for(let y=Math.min(H-24,seat.y+480);y>=Math.max(20,seat.y-480);y-=pitch){
+      const ds=(x-seat.x)**2+(y-seat.y)**2;
+      if(S.ehq.some(c=>c!==seat&&(x-c.x)**2+(y-c.y)**2<ds))continue;
       const i=cellOf(x,y);
       if(!passable(x,y)||!sea&&!mixedSea&&land[i]>=1e9||TR[i]||
          S.ehq.some(c=>(x-c.x)**2+(y-c.y)**2<58**2)||
-         ranks.some(e=>Math.abs(e.y-y)<8&&Math.abs(e.x-x)<e.k.hw+5))continue;
+         ranks.some(e=>Math.abs(wallAcross(e,x,y))<8&&Math.abs(wallAlong(e,x,y))<e.k.hw+5))continue;
       slots.push({x,y});
     }
     if(slots.length>=total)break;
@@ -12855,7 +13142,7 @@ function ktAdvanceSeen(units,off,record,estimate=false){
   for(const u of units){
     if(u.k.build||u.localGuard||u.watch||u.boarded||(estimate?!u.n:u.hp<=0))continue;
     const s=u.side,target=S.hq[1-s];
-    if(s!==off&&ktWatchInside(s,u.y))continue;
+    if(s!==off&&ktWatchInside(s,u.y,u.x))continue;
     const d=Math.hypot(u.x-target.x,u.y-target.y);
     const cost=!u.k.ship&&S.fhq[s]?.D?.[cellOf(u.x,u.y)];
     const route=Number.isFinite(cost)&&cost<1e9?cost:Infinity;
@@ -13100,9 +13387,7 @@ function* ktEstimateRounds(){
   const army=[],works=[],hq=[],byUnit=new Map(),batches=new Map(),arrivals=[],arrived=[];
   const dead=[0,0],guardDead={},on=[0,0],slots=[0,0],aka=[0,0],shr=[0,0];
   let mp=Math.min(MPMAX,S.mp[0]+prep*S.reg[0]),time=0,progress=-1,sequence=0;
-  const local=off?SAVE.kt.en[b.eFrom]:SAVE.kt.own[b.from];
-  const reserve=b.watch?{...b.watch.pool}:ktAdd({...local?.g},off?(b.columns?.[0].g||b.eArmy):b.army,-1);
-  if(!b.watch&&!off)for(const c of b.calls)if(c.from===b.from)ktAdd(reserve,c.g,-1);
+  const reserve=b.watch?{...b.watch.pool}:raidReserve(b,b.pursuit||(off?b.eFrom:b.from));
   if(b.noWatch||b.def&&!b.pursuit)for(const kd in reserve)delete reserve[kd];
   for(const c of b.calls)if(!c.in)arrivals.push({side:0,c,at:c.at-S.t-prep});
   for(const c of b.backs||[])if(!c.in)arrivals.push({side:1,c,at:c.at-S.battleT});
@@ -13115,7 +13400,7 @@ function* ktEstimateRounds(){
       m:u.m||1,sm:u.sm||1,dm:u.dm||1,wait:u.trap||0,st:u.st||'hold',
       fld:u.fld,watch,src:source,warFrom:u.warFrom,approach:u.approach,damage:0,delay:Math.max(0,u.cdT||0),
       guard:u.guard,run:u.run||0,seq:sequence++,r:u.r||k.r};
-    if(k.build){works.push(a);if(u.kind==='hq')hq[side]=a;}
+    if(k.build){a.wc=u.wc;a.ws=u.ws;works.push(a);if(u.kind==='hq')hq[side]=a;}
     else{a.aid=!side&&!!u.army;if(!a.aid)on[side]+=n;if(u.kind==='aka')aka[side]+=n;}
     army.push(a);return a;
   }
@@ -13166,7 +13451,7 @@ function* ktEstimateRounds(){
     const camp=h[side],sign=side?1:-1,initial=time===0&&prep>0;
     let room=(side?warEnemyLimit(b,arrived):KT_MAXG)-on[side],sent=0;
     if((room<=0&&(side||watch))||!ktSum(P))return;
-    const worksHere=posts.filter(o=>o.side===side&&o.n&&ktWatchInside(side,o.y));
+    const worksHere=posts.filter(o=>o.side===side&&o.n&&ktWatchInside(side,o.y,o.x));
     for(const kind of KT_KINDS){
       const k=K[kind];let tries=0;
       while(P[kind]>0&&tries++<160){
@@ -13190,9 +13475,9 @@ function* ktEstimateRounds(){
             y=camp.y+sign*((k.ranged?56:130)+(i*29%92));
             if(initial&&side===1&&S.assault?.flanking&&s%2===0)
               x=camp.x+(s%4===0?-1:1)*(210+i%7*11);
-            if(breached[side])y=side?EZ0+26+i*37%(KT_REAR-54):H-26-i*37%(KT_REAR-54);
+            if(breached[side])y=side?EZ0+26+i*37%(KT_REAR-54):homeEnd()-26-i*37%(KT_REAR-54);
           }
-          if(!ktWatchInside(side,y)||!passable(x,y))continue;
+          if(!ktWatchInside(side,y,x)||!passable(x,y))continue;
           if(!initial&&army.some(o=>o.side!==side&&!o.k.build&&o.n&&Math.abs(o.x-x)<260&&Math.abs(o.y-y)<260))continue;
           ok=true;break;
         }
@@ -13223,18 +13508,18 @@ function* ktEstimateRounds(){
       else left[s][kd]--;
     }
   }
-  const gaps=(u,t)=>Math.hypot(Math.max(0,Math.abs(u.x-t.x)-(t.k.hw||0)),u.y-t.y)-t.r;
+  const gaps=(u,t)=>(t.k.hw?wallGap(t,u.x,u.y):Math.hypot(u.x-t.x,u.y-t.y))-t.r;
   function cover(u){
-    for(const w of walls)if(w.n&&w.side===u.side&&Math.abs(u.x-w.x)<=w.k.hw+10&&Math.abs(u.y-w.y)<26)return w;
+    for(const w of walls)if(w.n&&w.side===u.side&&Math.abs(wallAlong(w,u.x,u.y))<=w.k.hw+10&&Math.abs(wallAcross(w,u.x,u.y))<26)return w;
     return null;
   }
   function block(a,x,y){
     for(const w of walls){
       if(!w.n||w.side===a.side||Math.abs(a.x-w.x)>Math.abs(x-a.x)+w.k.hw+6)continue;
-      const dy=y-a.y;
-      if(!dy||Math.abs(w.y-a.y)>Math.abs(dy)+3)continue;
-      const f=(w.y-a.y)/dy;
-      if(f>=0&&f<=1&&Math.abs(a.x+f*(x-a.x)-w.x)<w.k.hw+3)return w;
+      const h=wallAcross(w,a.x,a.y),d=h-wallAcross(w,x,y);
+      if(!d)continue;
+      const f=h/d;
+      if(f>=0&&f<=1&&Math.abs(wallAlong(w,a.x+f*(x-a.x),a.y+f*(y-a.y)))<w.k.hw+3)return w;
     }
     return null;
   }
@@ -13249,7 +13534,7 @@ function* ktEstimateRounds(){
       const d=Math.min(5,q,budget*speed);budget-=d/speed;
       let x=u.x+dx*d,y=u.y+dy*d;
       if(!passable(x,y)){if(passable(u.x,y))x=u.x;else if(passable(x,u.y))y=u.y;else break;}
-      if(u.watch&&!ktWatchInside(u.side,y)||block(u,x,y))break;
+      if(u.watch&&!ktWatchInside(u.side,y,x)||block(u,x,y))break;
       u.x=x;u.y=y;u.run+=d;
       for(const o of traps)if(o.n&&o.side!==u.side&&dist(u,o)<10){u.wait=7;o.n=0;return;}
     }
@@ -13360,7 +13645,7 @@ function* ktEstimateRounds(){
     return {win,left,works,arrived,dead,guardDead,deployed,local,homes,time,stats:{hq:fallen,works:own.length,
       kept:own.filter(a=>a.n).length,hp:Math.ceil(100*(hq[0].lives[0]||0)/h[0].maxhp)}};
   }
-  for(const u of army)if(!u.k.build&&ktWatchInside(1-u.side,u.y))breached[1-u.side]=true;
+  for(const u of army)if(!u.k.build&&ktWatchInside(1-u.side,u.y,u.x))breached[1-u.side]=true;
   for(time=0;time<1100;time++){
     if(time&&time%3===0)yield;
     if(S.hero&&!byUnit.get(S.hero)?.n)return null;
@@ -13381,7 +13666,7 @@ function* ktEstimateRounds(){
       if(!a.n)continue;
       const s=a.side;a.goal=a.path=null;a.z=hu(a);a.press=0;a.angle=null;
       a.delay=Math.max(0,a.delay-1);
-      if(!a.k.build&&ktWatchInside(1-s,a.y))breached[1-s]=true;
+      if(!a.k.build&&ktWatchInside(1-s,a.y,a.x))breached[1-s]=true;
       if(a.k.shrine)shr[s]=Math.min(6,shr[s]+a.k.shrine);
       const bucket=key(Math.floor(a.x/CSQ),Math.floor(a.y/CSQ));
       let list=grid[s].get(bucket);if(!list)grid[s].set(bucket,list=[]);
@@ -13441,11 +13726,11 @@ function ktFormationResult(b,live){
     for(const c of S.ktCalls||[])relief+=ktSum(c.g);
   }else{
     // Project saved works relative to the axis of this particular invasion.
-    const [x,y]=PROV_LL[b.bottom],top=PROV_LL[b.top],cos=Math.cos(y*Math.PI/180);
-    const dx=(top[0]-x)*cos,dy=top[1]-y,L=Math.hypot(dx,dy)||1;
+    const [x,y]=PROV_LL[b.target],top=PROV_LL[b.top],bottom=PROV_LL[b.bottom];
+    const dx=(top[0]-bottom[0])*90,dy=(top[1]-bottom[1])*111,L=Math.hypot(dx,dy)||1;
     const pos=c=>{
-      const u=(c.lo-x)*cos,v=c.la-y;
-      return [(u*dy-v*dx)*4500/(L*L),Math.hypot(u,v)*4500/L];
+      const u=(c.lo-x)*90,v=(c.la-y)*111;
+      return [(u*dy-v*dx)*KT_SITE_SCALE/L,Math.hypot(u,v)*KT_SITE_SCALE];
     };
     for(const c of castle.cs||[])if(K[c.k]?.build&&c.k!=='hq')addPost(c,K[c.k],K[c.k].hp,...pos(c));
     for(const t of castle.tr||[]){const [x,d]=pos(t);if(d<990)ditch[lane(x)]++;}
@@ -13624,7 +13909,7 @@ function ktSimDeploy(j){
         const a=j.spot++,r=t<6?190:t<10?430:W*.5;
         x=clamp(h.x+r*(((a*0.618034)%1)*2-1),32,W-32);
         y=h.y-(k.ranged?56:142)-(a*47%95);
-        if(rear)y=H-34-a*43%(KT_REAR-68);
+        if(rear)y=homeEnd()-34-a*43%(KT_REAR-68);
         else if(t>=8)y=PZ+32+(a*83%(H-PZ-64));
         y=clamp(y,PZ+24,H-24);
       }
@@ -13687,7 +13972,7 @@ function ktSimOrders(){
       for(const u of S.ents){
         if(!ktSimFree(u)||u.k.ranged||p.at.has(u))continue;
         const d=Math.hypot(u.x-h.x,u.y-h.y);
-        if(d>(tier===4?640:420)||u.localGuard&&!ktWatchInside(0,th.u.y))continue;
+        if(d>(tier===4?640:420)||u.localGuard&&!ktWatchInside(0,th.u.y,th.u.x))continue;
         if(!j.fresh.has(u)&&d>265&&tier<4)continue;
         available.push(u);
       }
@@ -14091,7 +14376,7 @@ function applyLang(){
   document.querySelectorAll('.ub').forEach(b=>{const kd=b.id.slice(3),n=b.querySelector('.nm');if(n)n.textContent=kd==='cmd'?TT('指揮','Command'):nm(K[kd]);});
   try{if(S){updateButtons();hud();}else{$('#lv').textContent=TT('第1陣','Battle 1');$('#phase').textContent=TT('陣地構築','Deploy');$('#rate').textContent=TT('+8.0/秒','+8.0/s');$('#modeBtn').textContent=TT('全軍突撃','All attack');$('#startBtn').innerHTML='<i class="ico ico-saihai"></i><span>'+TT('開戦する','Start battle')+'</span>';}}catch(e){}
 }
-const APP_VER='v204';
+const APP_VER='v206';
 // brush-written labels on the home screen (Japanese only): images of the calligraphy, text kept for screen readers
 function BW(k,t){return`<span class="wimg w-${k}" role="img" aria-label="${t}"></span>`;}
 function WT(k,ja,en){return EN()?en:BW(k,ja);}
@@ -14897,7 +15182,7 @@ function placeKind(x,y,sel,auto=false,watch=false){
   if(sel==='up'){const r=upgradeAt(x,y);
     if(r==='none')toast(TT('味方の柵・石垣・櫓・天守をタップしてください','Tap one of your fences, walls, towers or keeps'));else if(r==='dock')toast(TT('船の築城は船着場のそばでできる','Ships are upgraded beside a dock'));else if(r==='yard')toast(TT('鉄甲船は造船所のそばで築城する（船着場を築城すると造船所）','Ironclads are built beside a shipyard (upgrade a dock into one)'));else if(r.startsWith('mp:'))toast(TT('MPが足りません（'+r.slice(3)+'必要）','Not enough MP ('+r.slice(3)+' needed)'));
     else{SFX.drums();toast(EN()?{yard:'A shipyard! Ironclads can now be built',ship4:'An ironclad Tekkosen! Carries 300',ship2:'Refitted as a Sekibune! Tougher, stronger bows, carries 40',ship3:'An Atakebune! A floating fortress that carries 80',keep:'A keep rises! MP +2.5/s',keep2:'The great keep is complete! MP +4.5/s',wall:'Stone wall! It joins neighbouring walls into a castle wall',wall2:'Tamon wall! The wall is now stronger'}[r]:{yard:'造船所になった！ 鉄甲船を造れるように',ship4:'鉄甲船が完成した！ 300人乗れる鉄の城',ship2:'関船に大きくなった！ 丈夫になり弓も強く、40人乗れる',ship3:'安宅船になった！ 海に浮かぶ城。80人乗れる',keep:'天守閣がそびえ立った！ MP回復 +2.5/秒',keep2:'大天守が完成した！ MP回復 +4.5/秒',wall:'石垣になった！ となりの石垣とつながって城壁になる',wall2:'多聞櫓になった！ 城壁の耐久力が上がった'}[r]);return true;}return false;}
-  if(sel==='shrine'){if(y<PZ||!passable(x,y)){toast(TT('神社は自陣にだけ建てられる','Shrines can only go in your camp'));return false;}if(S.ents.filter(e=>e.side===0&&e.k.shrine).length>=3){toast(TT('神社は3つまでです','Up to 3 shrines'));return false;}}
+  if(sel==='shrine'){if(!insideHome(x,y)||!passable(x,y)){toast(TT('神社は自陣にだけ建てられる','Shrines can only go in your camp'));return false;}if(S.ents.filter(e=>e.side===0&&e.k.shrine).length>=3){toast(TT('神社は3つまでです','Up to 3 shrines'));return false;}}
   if(sel==='ship'){// warships are built at your dock and launched from its jetty
     const d=ownDockNear(x,y,160);
     if(!d){toast(TT('船は船着場から出す。先に水辺に「船着場」を建てよう','Ships launch from a dock. Build a Dock by the water first'));return false;}
@@ -14910,7 +15195,7 @@ function placeKind(x,y,sel,auto=false,watch=false){
     if(inEnemyZone(y)||!canBuild(0,x,y,'dock')){toast(TT('船着場は自陣か、味方が3人以上いる岸に建てられる','Docks go on a shore in your camp or where 3+ of your troops stand'));return false;}
     if(ownDockNear(x,y,40))return false;
   }
-  const ok=k.build?canBuild(0,x,y,sel):(y>=PZ&&passable(x,y));
+  const ok=k.build?canBuild(0,x,y,sel):(insideHome(x,y)&&passable(x,y));
   if(!ok&&sel==='fence'&&inEnemyZone(y)){toast(TT('敵陣に柵を建てるには、その場に味方が'+ENEMY_FENCE_N+'人以上いて、近くの敵の2倍以上いること','To build a fence in the enemy camp you need '+ENEMY_FENCE_N+'+ of your soldiers there, at least twice the enemies nearby'));return false;}
   if(!ok){toast(k.build?TT('櫓・柵は自陣か、味方が3人以上いる場所に建てられる','Build in your camp or where 3+ of your troops stand'):TT('兵を出せるのは自陣（下の青い帯）の通れる場所だけ','Troops can only be placed on open ground in your camp'));return false;}
   if(S.kt&&UNITK.includes(sel)){const local=auto?watch:S.kt.watch?.place,pool=local?S.kt.watch.pool:S.pool,left=pool[sel]||0;if(left<=0){toast(TT(nm(k)+'の兵はもう残っていません','No '+nm(k)+' left to place'));return false;}
@@ -14919,7 +15204,7 @@ function placeKind(x,y,sel,auto=false,watch=false){
     let akaRoom=1e9;if(sel==='aka'){let na=0;for(const e of S.ents)if(e.side===0&&e.kind==='aka'&&e.hp>0)na++;akaRoom=KT_AKAMAX-na;if(akaRoom<=0){toast(TT(`赤備が戦場に出せるのは同時に${KT_AKAMAX}人まで`,`Up to ${KT_AKAMAX} Akazonae on the field at once`));return false;}}
     if(S.phase==='battle'){// no enemy soldier inside your camp: anywhere in it. Enemies inside: only the back strip
       const foe=campFoe(true);
-      if(foe&&y<H-KT_REAR){toast(TT('敵が自陣に入っている間は、兵を出せるのは自陣の後ろ（いちばん下の帯）だけ','While the enemy is inside your camp, troops enter only at the back of it (the bottom strip)'));return false;}
+      if(foe&&y<homeEnd()-KT_REAR){toast(TT('敵が自陣に入っている間は、兵を出せるのは自陣の後ろ（いちばん下の帯）だけ','While the enemy is inside your camp, troops enter only at the back of it (the bottom strip)'));return false;}
       if(S.ents.some(e=>e.side===1&&!e.k.build&&e.hp>0&&Math.abs(e.x-x)<260&&Math.abs(e.y-y)<260)){toast(TT('敵が近くにいて、ここには兵を出せない','The enemy is too close to bring troops in here'));return false;}}
     const n=Math.min(k.size,left,room,akaRoom),mpc=ktDeployCost(sel,n,!local&&!draft.relief);if(mpc>S.mp[0]){toast(TT(`開戦後に兵を出すにはMPが${mpc}いります`,`Bringing troops in once the battle is on costs ${mpc} MP`));return false;}
     if(crowded(0,sel,x,y)){toast(TT('ここは兵がいっぱいです。少し離れた所に置こう','Too crowded here. Place them a little further away'));return false;}
@@ -14953,7 +15238,7 @@ cv.addEventListener('pointerdown',e=>{
   if(mode==='pan'){drag={type:'pan',lx:sx,ly:sy,sx,sy,quiet:1};return;}
   if(mode==='cmd'){drag={type:'lasso',pts:[[wx,wy]],sx,sy,lx:sx,ly:sy,len:0};return;}
   const k=K[sel];
-  const valid=sel==='up'?true:sel==='trench'?(wy>=PZ||nearOwnWall(wx,wy)):sel==='ship'?!!ownDockNear(wx,wy,160):sel==='dock'?passable(wx,wy)&&nearWater(wx,wy,30):(k.build?canBuild(0,wx,wy,sel)||(sel==='fence'&&inEnemyZone(wy)):wy>=PZ);
+  const valid=sel==='up'?true:sel==='trench'?(insideHome(wx,wy)||nearOwnWall(wx,wy)):sel==='ship'?!!ownDockNear(wx,wy,160):sel==='dock'?passable(wx,wy)&&nearWater(wx,wy,30):(k.build?canBuild(0,wx,wy,sel)||(sel==='fence'&&inEnemyZone(wy)):insideHome(wx,wy));
   if(!valid){drag={type:'pan',lx:sx,ly:sy,sx,sy};return;}
   // A stationary finger may be the first half of a pinch. Commit troop taps on release.
   const g={type:'pending',wx,wy,sx,sy,unit:UNITK.includes(sel),kind:sel,game:S,started:e.timeStamp};
